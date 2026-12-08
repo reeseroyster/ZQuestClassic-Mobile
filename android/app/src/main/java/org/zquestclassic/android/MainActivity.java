@@ -90,6 +90,7 @@ public final class MainActivity extends Activity {
         // the game run in separate processes (SharedPreferences would be stale).
         if (new java.io.File(getFilesDir(), "pending-quest.txt").exists()) {
             new java.io.File(getFilesDir(), "pending-quest.txt").delete();
+            try { copyResourcesIfNeeded(); } catch (Exception ignored) { }
             startActivity(new Intent(this, PlayerActivity.class));
             return;
         }
@@ -161,15 +162,18 @@ public final class MainActivity extends Activity {
         titleButton.setText("Title screen");
         styleZcButton(titleButton);
         titleButton.setOnClickListener(view -> {
-            try {
-                File marker = new File(getFilesDir(), "selected-quest.txt");
-                try (FileOutputStream output = new FileOutputStream(marker)) {
-                    output.write("-\n".getBytes(StandardCharsets.UTF_8));
+            importer.execute(() -> {
+                try {
+                    copyResourcesIfNeeded();
+                    File marker = new File(getFilesDir(), "selected-quest.txt");
+                    try (FileOutputStream output = new FileOutputStream(marker)) {
+                        output.write("-\n".getBytes(StandardCharsets.UTF_8));
+                    }
+                    runOnUiThread(() -> startActivity(new Intent(this, PlayerActivity.class)));
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(this, "Could not open title screen: " + e.getMessage(), Toast.LENGTH_LONG).show());
                 }
-                startActivity(new Intent(this, PlayerActivity.class));
-            } catch (Exception e) {
-                Toast.makeText(this, "Could not open title screen: " + e.getMessage(), Toast.LENGTH_LONG).show();
-            }
+            });
         });
 
         // The library's three primary actions in one even row: load a save state,
@@ -372,6 +376,7 @@ public final class MainActivity extends Activity {
         row.setOnClickListener(view -> {
             importer.execute(() -> {
                 try {
+                    copyResourcesIfNeeded();
                     File marker = new File(getFilesDir(), "selected-quest.txt");
                     try (FileOutputStream output = new FileOutputStream(marker)) {
                         output.write(questFile.getAbsolutePath().getBytes(StandardCharsets.UTF_8));
@@ -491,6 +496,7 @@ public final class MainActivity extends Activity {
                 o.write(quest.getAbsolutePath().getBytes(StandardCharsets.UTF_8));
             }
             // 3) Engine marker: on boot, load this saved state on the first frame.
+            copyResourcesIfNeeded();
             new File(getFilesDir(), "pending-quickload.txt").createNewFile();
             startActivity(new Intent(this, PlayerActivity.class));
         } catch (Exception e) {
@@ -1121,8 +1127,10 @@ public final class MainActivity extends Activity {
         return archiveName + "|" + size;
     }
 
-    private void copyResourcesIfNeeded() throws Exception {
-        File marker = new File(getFilesDir(), ".resources-installed-v2");
+    private synchronized void copyResourcesIfNeeded() throws Exception {
+        // Bumped to v3 so existing installs also extract the bundled timidity/
+        // DIGMID patch set added for MIDI music playback.
+        File marker = new File(getFilesDir(), ".resources-installed-v3");
         if (marker.isFile()) return;
 
         copyAssetTree("", getFilesDir());

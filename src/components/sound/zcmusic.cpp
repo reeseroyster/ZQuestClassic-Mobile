@@ -101,6 +101,13 @@ pair<ZCMUSIC*,ZCM_Error> zcmusic_load_for_quest(const char* filename, const char
     char exe_path[PATH_MAX];
     get_executable_name(exe_path, PATH_MAX);
     auto exe_dir = std::filesystem::path(exe_path).parent_path();
+#ifdef __ANDROID__
+	// On Android the executable lives inside the APK's native library folder,
+	// so exe_dir holds none of the game resources. The runtime copies its
+	// resources into the app's files directory and runs from there, so that is
+	// where the bundled music (music/zelda.nsf etc.) actually is.
+	exe_dir = std::filesystem::current_path();
+#endif
     auto quest_dir = std::filesystem::path(quest_path).parent_path();
 	// A quest path with no directory component should search relative to the
 	// current directory (this is how the bundled title music is found).
