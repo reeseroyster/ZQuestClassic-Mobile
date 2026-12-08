@@ -2,16 +2,29 @@ plugins {
     id "com.android.application"
 }
 
-// Wavetable patches for MIDI music. Android has no system MIDI synthesizer, so
-// the DIGMID software driver plays MIDI quests from this General MIDI set
-// (shared with the web port). Only the index and the samples it references are
-// copied, so the APK does not carry the other patch sets in timidity/.
+// SoundFont2 bank for MIDI music. Android has no system MIDI synthesizer, so
+// the TinySoundFont midia5 backend synthesizes MIDI quests from FluidR3_GM.sf2
+// (matching desktop Linux FluidSynth). FluidR3_GM.sf2 is 142 MB so it is pulled
+// from the host system package (soundfont-fluid / fluid-soundfont-gm) rather
+// than committed to git, with 2MGM.sf2 as a fallback if absent.
 def midiAssetsDir = layout.buildDirectory.dir("generated/midi-assets")
-def prepareMidiAssets = tasks.register("prepareMidiAssets", Copy) {
-    from("../../timidity") {
-        include "digmid.cfg"
-        include "ultra/**"
-        into "timidity"
+def fluidR3Candidates = [
+    file("/usr/share/soundfonts/FluidR3_GM.sf2"),
+    file("/usr/share/sounds/sf2/FluidR3_GM.sf2"),
+    file("../../timidity/soundfonts/FluidR3_GM.sf2"),
+]
+def fluidR3File = fluidR3Candidates.find { it.isFile() }
+def prepareMidiAssets = tasks.register("prepareMidiAssets", Sync) {
+    if (fluidR3File != null) {
+        from(fluidR3File.parentFile) {
+            include fluidR3File.name
+            into "timidity"
+        }
+    } else {
+        from("../../timidity/soundfonts") {
+            include "2MGM.sf2"
+            into "timidity"
+        }
     }
     into midiAssetsDir
 }
@@ -28,7 +41,7 @@ android {
         applicationId "org.zquestclassic.android"
         minSdk 23
         targetSdk 35
-        versionCode 2026120701
+        versionCode 2026120703
         versionName "0.2.2-alpha"
 
         ndk {

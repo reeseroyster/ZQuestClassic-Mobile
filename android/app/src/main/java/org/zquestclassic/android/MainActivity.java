@@ -1128,9 +1128,9 @@ public final class MainActivity extends Activity {
     }
 
     private synchronized void copyResourcesIfNeeded() throws Exception {
-        // Bumped to v3 so existing installs also extract the bundled timidity/
-        // DIGMID patch set added for MIDI music playback.
-        File marker = new File(getFilesDir(), ".resources-installed-v3");
+        // Bumped to v5 so existing installs extract timidity/FluidR3_GM.sf2 for
+        // the TinySoundFont MIDI synthesizer.
+        File marker = new File(getFilesDir(), ".resources-installed-v5");
         if (marker.isFile()) return;
 
         copyAssetTree("", getFilesDir());

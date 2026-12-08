@@ -111,6 +111,11 @@ jobs:
             cp "$AAR" android/app/libs/allegro-release.aar
           fi
 
+      - name: Install FluidR3 GM SoundFont for Android MIDI
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fluid-soundfont-gm
+
       - name: Assemble debug APK
         run: |
           cd android

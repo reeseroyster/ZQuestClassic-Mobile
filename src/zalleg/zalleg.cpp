@@ -446,15 +446,6 @@ void zalleg_setup_allegro(App id, int argc, char **argv)
 			Z_error("Failed al_init_acodec_addon");
 		}
 
-#ifdef __ANDROID__
-		// Android has no system MIDI synthesizer, so Allegro's MIDI drivers fall
-		// back to a null output and quests whose music is MIDI play silently.
-		// Point the DIGMID software wavetable driver at the General MIDI patch
-		// set copied out of the APK's assets so those quests have music too.
-		// (Harmless if absent: DIGMID just fails to detect, as before.)
-		set_config_string("sound", "patches", "timidity/digmid.cfg");
-#endif
-
 		if(install_sound(DIGI_AUTODETECT,MIDI_AUTODETECT,NULL))
 		{
 			//      Z_error_fatal(allegro_error);

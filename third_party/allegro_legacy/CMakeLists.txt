@@ -413,9 +413,9 @@ if(ALLEGRO_LEGACY_UNIX)
     if (ALLEGRO_SDL)
         list(APPEND PLATFORM_SOURCES ${ALLEGRO_LEGACY_SRC_MIDIA5_SDL_FILES})
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
-        # Android has no ALSA sequencer. Keep MIDI output disabled; the
-        # Android backend still provides regular audio playback.
-        list(APPEND PLATFORM_SOURCES ${ALLEGRO_LEGACY_SRC_MIDIA5_NULL_FILES})
+        # Android has no ALSA sequencer; synthesize MIDI in-process with
+        # TinySoundFont using the bundled GM SoundFont (timidity/2MGM.sf2).
+        list(APPEND PLATFORM_SOURCES ${ALLEGRO_LEGACY_SRC_MIDIA5_ANDROID_FILES})
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # The ALSA sequencer is a Linux API.
         list(APPEND PLATFORM_SOURCES ${ALLEGRO_LEGACY_SRC_MIDIA5_UNIX_FILES})
