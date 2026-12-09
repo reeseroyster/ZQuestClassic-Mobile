@@ -8,7 +8,7 @@
 
 This repo did none of that work. It is simply the existing ZQuest Classic engine, ported to Android **by an AI agent** — we wrote almost nothing ourselves. If you enjoy this, thank [the ZQuest Classic team](https://github.com/ZQuestClassic), not us. And if you want to build or contribute to the real thing, [upstream](https://github.com/ZQuestClassic/ZQuestClassic) is the place to do it.
 
-It started as an early alpha and is now an open-source release: rough edges still turn up, and honest help is genuinely welcome. But the authors of record, always, are upstream's.
+It began as an early alpha; it is a regular release now. Rough edges still turn up and help is welcome. But the authors of record, always, are upstream's.
 
 [Releases](https://github.com/reeseroyster/ZQuestClassic-Mobile/releases) · [Upstream project](https://github.com/ZQuestClassic/ZQuestClassic) · [Port patch](./android-port.patch)
 
@@ -30,7 +30,7 @@ priorities if you want a place to start:
 - **Testing on more devices** (audio, touch layout, orientation)
 
 The whole thing is built with an AI agent doing much of the scaffolding and
-testing, so the bar to contribute is low and the help is genuinely wanted.
+testing, so the bar to contribute is low and help is wanted.
 Open an issue to chat about an idea first if you like, or jump straight in.
 
 ## Install
