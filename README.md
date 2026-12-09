@@ -8,16 +8,16 @@
 
 This repo did none of that work. It is simply the existing ZQuest Classic engine, ported to Android **by an AI agent** — we wrote almost nothing ourselves. If you enjoy this, thank [the ZQuest Classic team](https://github.com/ZQuestClassic), not us. And if you want to build or contribute to the real thing, [upstream](https://github.com/ZQuestClassic/ZQuestClassic) is the place to do it.
 
-It's an open-source early alpha — rough edges expected, and honest help genuinely welcome. But the authors of record, always, are upstream's.
+It started as an early alpha and is now an open-source release: rough edges still turn up, and honest help is genuinely welcome. But the authors of record, always, are upstream's.
 
 [Releases](https://github.com/reeseroyster/ZQuestClassic-Mobile/releases) · [Upstream project](https://github.com/ZQuestClassic/ZQuestClassic) · [Port patch](./android-port.patch)
 
 ## Status
 
-Early alpha. Quests load and play on a phone with touch controls and proper
-save/load, but nothing here is polished or guaranteed. This is not an official
-release and is not affiliated with the ZQuest Classic team — all engine credit
-belongs to them.
+Playable. Quests load and play on a phone with touch controls, fullscreen,
+gamepad support and proper save/load, but this is still a young port and not
+every quest or device has been tested. It is not affiliated with the ZQuest
+Classic team; all engine credit belongs to them.
 
 ## Contributing
 
@@ -39,7 +39,7 @@ Grab the latest `ZQuestClassicMobile-*.apk` from the [releases page](https://git
 
 ## What's in this repo
 
-- **[Releases](https://github.com/reeseroyster/ZQuestClassic-Mobile/releases)** — the current alpha and any preview APKs (`arm64-v8a` + `x86_64`, Android 6+).
+- **[Releases](https://github.com/reeseroyster/ZQuestClassic-Mobile/releases)** — the current release and any preview APKs (`arm64-v8a` + `x86_64`, Android 6+).
 - **The full ported source** — the entire upstream ZQuest Classic engine plus the Android layer in `android/` (quest library, on-screen touch pad, native cog menu, save states) and the save-state serializer in `src/zc/savestate.*`.
 - **[`android-port.patch`](./android-port.patch)** — the port's changes to upstream, as a patch.
 - **Build CI** — `.github/workflows/build.yml` compiles the debug APK on every push and pull request.
