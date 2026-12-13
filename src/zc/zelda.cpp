@@ -4056,6 +4056,8 @@ Java_org_liballeg_android_PlayerActivity_nativeRequestQuit(JNIEnv* env, jobject 
 // Holds a key down for the on-screen stick. Takes an Allegro keycode directly
 // (the same numbers the control scheme stores), because Android swallows D-pad
 // key events as focus navigation before Allegro's keyboard driver sees them.
+extern "C" void _handle_key_press(int keycode, int scancode);
+extern "C" void _handle_key_release(int scancode);
 extern "C" JNIEXPORT void JNICALL
 Java_org_liballeg_android_PlayerActivity_nativeSetGameKey(JNIEnv* env, jobject obj, jint keycode, jboolean down)
 {
@@ -4066,14 +4068,45 @@ Java_org_liballeg_android_PlayerActivity_nativeSetGameKey(JNIEnv* env, jobject o
 		touch_key_held[keycode] = down;
 }
 
+// Presses or releases a ZC engine button (btnUp..btnEx4) directly through the
+// active control scheme, so A/B/X/Y/L/R/Ex3/Ex4/Start/Map work regardless of
+// keyboard layout or custom bindings.
+extern "C" JNIEXPORT void JNICALL
+Java_org_liballeg_android_PlayerActivity_nativeSetGameButton(JNIEnv* env, jobject obj, jint btn, jboolean down)
+{
+	(void)env;
+	(void)obj;
+	if (btn < btnUp || btn > btnEx4 || !active_control_scheme)
+		return;
+	int keycode = active_control_scheme->keys[btn];
+	if (keycode < 0 || keycode >= 127)
+		return;
+	extern bool touch_key_held[127];
+	touch_key_held[keycode] = down;
+	if (down)
+		_handle_key_press(keycode, keycode);
+	else
+		_handle_key_release(keycode);
+}
+
+// Feeds the engine's second stick (Up/Down/Left/Right = 0..3) from an Android
+// controller's right analog stick.
+extern "C" JNIEXPORT void JNICALL
+Java_org_liballeg_android_PlayerActivity_nativeSetGameAxis(JNIEnv* env, jobject obj, jint axis, jboolean down)
+{
+	(void)env;
+	(void)obj;
+	extern bool android_right_stick[4];
+	if (axis >= 0 && axis < 4)
+		android_right_stick[axis] = down;
+}
+
 // Emits a real Allegro keyboard event. ZC's menus read discrete key events
 // (keypressed) rather than held state, so the overlay needs both: the held
 // state above moves the hero, this drives the menus and dialogs.
 // NOTE: emitting onto the keyboard event source does not reach the compat layer's
 // own event thread (verified: no handler ran, key buffer stayed empty), so this
 // calls the compat entry points directly instead - the same ones that thread uses.
-extern "C" void _handle_key_press(int keycode, int scancode);
-extern "C" void _handle_key_release(int scancode);
 extern "C" JNIEXPORT void JNICALL
 Java_org_liballeg_android_PlayerActivity_nativeSendGameKeyEvent(JNIEnv* env, jobject obj,
 	jint keycode, jboolean down)
@@ -4199,9 +4232,8 @@ Java_org_liballeg_android_PlayerActivity_nativeGetGameKey(JNIEnv* env, jobject o
 	return active_control_scheme->keys[btn];
 }
 
-// Reassigns one button of the active control scheme and persists it. Writes
-// through the non-const scheme map (control_schemes[active_control_scheme_name])
-// since active_control_scheme itself is const-qualified.
+// Reassigns one button of the active control scheme and persists it. 'Default'
+// is non-editable and wiped on every launch, so promote to 'Custom' first.
 extern "C" JNIEXPORT void JNICALL
 Java_org_liballeg_android_PlayerActivity_nativeBindGameKey(JNIEnv* env, jobject obj, jint btnId, jint keycode)
 {
@@ -4210,8 +4242,18 @@ Java_org_liballeg_android_PlayerActivity_nativeBindGameKey(JNIEnv* env, jobject 
 	int btn = (int)btnId;
 	if (btn < btnUp || btn > btnEx4)
 		return;
-	control_schemes[active_control_scheme_name].keys[btn] = (int)keycode;
+	std::string target = active_control_scheme_name;
+	if (target.empty() || target == DEFAULT_CONTROL_SCHEME_NAME)
+	{
+		target = "Custom";
+		if (!control_schemes.contains(target))
+			control_schemes[target] = active_control_scheme ? *active_control_scheme : default_control_scheme;
+		global_control_scheme_name = target;
+	}
+	control_schemes[target].keys[btn] = (int)keycode;
+	control_schemes[target].save_to_section(target);
 	save_schemes();
+	refresh_control_scheme();
 }
 
 // Friendly display name for the key currently bound to btnId (e.g. "A", "Up").

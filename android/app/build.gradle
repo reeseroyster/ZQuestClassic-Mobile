@@ -41,8 +41,8 @@ android {
         applicationId "org.zquestclassic.android"
         minSdk 23
         targetSdk 35
-        versionCode 2026120703
-        versionName "0.2.2-alpha"
+        versionCode 2026121201
+        versionName "0.2.3"
 
         ndk {
             abiFilters "arm64-v8a", "x86_64"
@@ -52,6 +52,7 @@ android {
             cmake {
                 targets "zplayer"
                 arguments "-DANDROID_STL=c++_shared",
+                          "-DCMAKE_BUILD_TYPE=Release",
                           "-DZC_VERSION=3.0.0",
                           "-DWANT_NFD=OFF",
                           "-DWANT_ZUPDATER=OFF",

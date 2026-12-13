@@ -6448,6 +6448,7 @@ bool key_previous_frame[127];
 // movement through key events; it sets these instead and they are folded into
 // the per-frame key state below.
 bool touch_key_held[127];
+bool android_right_stick[4];
 
 static bool key_system[127];
 static bool key_system_previous[127];
@@ -6496,17 +6497,17 @@ void load_control_state()
 		
 		if(num_joysticks != 0)
 		{
-			raw_control_state[14] = STICK_2_Y.pos - STICK_2_Y_OFFSET < -STICK_PRECISION;
-			raw_control_state[15] = STICK_2_Y.pos - STICK_2_Y_OFFSET > STICK_PRECISION;
-			raw_control_state[16] = STICK_2_X.pos - STICK_2_X_OFFSET < -STICK_PRECISION;
-			raw_control_state[17] = STICK_2_X.pos - STICK_2_X_OFFSET > STICK_PRECISION;
+			raw_control_state[14] = (STICK_2_Y.pos - STICK_2_Y_OFFSET < -STICK_PRECISION) || android_right_stick[0];
+			raw_control_state[15] = (STICK_2_Y.pos - STICK_2_Y_OFFSET > STICK_PRECISION) || android_right_stick[1];
+			raw_control_state[16] = (STICK_2_X.pos - STICK_2_X_OFFSET < -STICK_PRECISION) || android_right_stick[2];
+			raw_control_state[17] = (STICK_2_X.pos - STICK_2_X_OFFSET > STICK_PRECISION) || android_right_stick[3];
 		}
 		else
 		{
-			raw_control_state[14] = false;
-			raw_control_state[15] = false;
-			raw_control_state[16] = false;
-			raw_control_state[17] = false;
+			raw_control_state[14] = android_right_stick[0];
+			raw_control_state[15] = android_right_stick[1];
+			raw_control_state[16] = android_right_stick[2];
+			raw_control_state[17] = android_right_stick[3];
 		}
 	}
 	if (replay_is_active())

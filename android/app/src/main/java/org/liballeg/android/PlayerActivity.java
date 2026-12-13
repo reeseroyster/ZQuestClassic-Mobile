@@ -70,6 +70,12 @@ public final class PlayerActivity extends AllegroActivity {
     /** Holds an Allegro keycode down/up for the on-screen stick. */
     private native void nativeSetGameKey(int keycode, boolean down);
 
+    /** Presses/releases a ZC engine button (btnUp..btnEx4) via the active control scheme. */
+    private native void nativeSetGameButton(int btn, boolean down);
+
+    /** Feeds the engine's second stick (0=up,1=down,2=left,3=right). */
+    private native void nativeSetGameAxis(int axis, boolean down);
+
     /** Emits a real key event, which is what ZC's menus and dialogs read. */
     private native void nativeSendGameKeyEvent(int keycode, boolean down);
 
@@ -181,6 +187,8 @@ public final class PlayerActivity extends AllegroActivity {
     private void addTouchControls() {
         ViewGroup decor = (ViewGroup) getWindow().getDecorView();
         padViews.clear();          // rebuilds replace every button view
+        heldEngine.clear();
+        engineViews.clear();
         if (controlsOverlay != null && controlsOverlay.getParent() instanceof ViewGroup) {
             ((ViewGroup) controlsOverlay.getParent()).removeView(controlsOverlay);
         }
@@ -295,41 +303,56 @@ public final class PlayerActivity extends AllegroActivity {
         int gameBottom = portrait ? (int) (ph_ * 0.08f + pw_ * 0.75f) : dp(120);
         int deckTop = Math.max(0, gameBottom + dp(8) - padTopInset);
 
-        lBtn = makeControl("L", KeyEvent.KEYCODE_Q, sc(78));
+        lBtn = makePadControl(4, "L", sc(78));
         FrameLayout.LayoutParams lTop = new FrameLayout.LayoutParams(sc(78), sc(78), Gravity.TOP | Gravity.START);
-        rBtn = makeControl("R", KeyEvent.KEYCODE_W, sc(78));
+        rBtn = makePadControl(5, "R", sc(78));
         FrameLayout.LayoutParams rTop = new FrameLayout.LayoutParams(sc(78), sc(78), Gravity.TOP | Gravity.END);
+        int l2Size = sc(64);
+        l2Btn = makePadControl(6, "L2", l2Size);
+        FrameLayout.LayoutParams l2Top = new FrameLayout.LayoutParams(l2Size, l2Size, Gravity.TOP | Gravity.START);
+        r2Btn = makePadControl(7, "R2", l2Size);
+        FrameLayout.LayoutParams r2Top = new FrameLayout.LayoutParams(l2Size, l2Size, Gravity.TOP | Gravity.END);
 
         // No standby gear: it was what a player who hid the pad saw parked at the
         // bottom of the screen. Hiding the pad now hides every overlay, and holding
         // the screen brings the controls back (see dispatchTouchEvent).
 
-        // Movement stick, plus the primary face buttons.
+        // Movement stick, plus the Nintendo-style A/B/X/Y diamond.
         stick = new StickView();
-        LinearLayout actionRow = new LinearLayout(this);
-        actionRow.setGravity(Gravity.CENTER);
-        actionRow.addView(makeControl("B", KeyEvent.KEYCODE_X, sc(98)));
-        actionRow.addView(makeControl("A", KeyEvent.KEYCODE_Z, sc(98)));
+        int faceSize = sc(98);
+        int diamondSize = (int) (faceSize * 2.6f);
+        facePad = new FrameLayout(this);
+        facePad.addView(makePadControl(2, "X", faceSize),
+                new FrameLayout.LayoutParams(faceSize, faceSize, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        facePad.addView(makePadControl(3, "Y", faceSize),
+                new FrameLayout.LayoutParams(faceSize, faceSize, Gravity.CENTER_VERTICAL | Gravity.START));
+        facePad.addView(makePadControl(0, "A", faceSize),
+                new FrameLayout.LayoutParams(faceSize, faceSize, Gravity.CENTER_VERTICAL | Gravity.END));
+        facePad.addView(makePadControl(1, "B", faceSize),
+                new FrameLayout.LayoutParams(faceSize, faceSize, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        facePad.setLayoutParams(new FrameLayout.LayoutParams(diamondSize, diamondSize));
 
         // Map/Start (and the gear too) live in one centered row.
         centerRow = new LinearLayout(this);
         centerRow.setFocusable(false);
         centerRow.setGravity(Gravity.CENTER);   // keep all three buttons on one vertical line
-        centerRow.addView(makeControl("Map", KeyEvent.KEYCODE_SPACE, sc(70)));
-        centerRow.addView(makeControl("Start", KeyEvent.KEYCODE_ENTER, sc(70)));
+        centerRow.addView(makePadControl(9, "Map", sc(70)));
+        centerRow.addView(makePadControl(8, "Start", sc(70)));
 
         FrameLayout.LayoutParams stickParams;
         FrameLayout.LayoutParams faceParams;
         FrameLayout.LayoutParams centerParams;
 
         if (portrait) {
-            // Portrait layout: L/R below the game on the black deck; stick + A/B
+            // Portrait layout: L/L2/R/R2 below the game on the black deck; stick + A/B/X/Y
             // raised and dead-level; the Map/Start/cog trio dead-centre in the deck.
             lTop.setMargins(dp(10), deckTop, 0, 0);
             rTop.setMargins(0, deckTop, dp(10), 0);
+            l2Top.setMargins(dp(10) + sc(78) + dp(8), deckTop, 0, 0);
+            r2Top.setMargins(0, deckTop, dp(10) + sc(78) + dp(8), 0);
             stickParams = new FrameLayout.LayoutParams(sc(260), sc(260), Gravity.START | Gravity.BOTTOM);
             stickParams.setMargins(sc(6), 0, 0, sc(341));
-            faceParams = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.BOTTOM);
+            faceParams = new FrameLayout.LayoutParams(diamondSize, diamondSize, Gravity.END | Gravity.BOTTOM);
             faceParams.setMargins(0, 0, dp(22), dp(253));
             centerRow.addView(makeCogButton(sc(70)));   // same Map/Start/cog trio as landscape
             centerParams = new FrameLayout.LayoutParams(-2, sc(70) + dp(20), Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
@@ -337,13 +360,15 @@ public final class PlayerActivity extends AllegroActivity {
         } else {
             // Symmetric LANDSCAPE layout, positioned from the native-rendered game
             // top/bottom (placeLandscapeDeck) so it centres on ANY screen: L/R raised
-            // into the top black band, stick + A/B vertically centred on mirrored
+            // into the top black band, stick + A/B/X/Y vertically centred on mirrored
             // sides, Map/Start/cog dead-centre in the bottom black band.
             lTop.setMargins(dp(10), dp(10), 0, 0);
             rTop.setMargins(0, dp(10), dp(10), 0);
+            l2Top.setMargins(dp(10) + sc(78) + dp(8), dp(10), 0, 0);
+            r2Top.setMargins(0, dp(10), dp(10) + sc(78) + dp(8), 0);
             stickParams = new FrameLayout.LayoutParams(sc(260), sc(260), Gravity.CENTER_VERTICAL | Gravity.START);
             stickParams.setMargins(sc(6), 0, 0, 0);
-            faceParams = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL | Gravity.END);
+            faceParams = new FrameLayout.LayoutParams(diamondSize, diamondSize, Gravity.CENTER_VERTICAL | Gravity.END);
             faceParams.setMargins(0, 0, dp(22), 0);
             centerRow.addView(makeCogButton(sc(70)));   // the gear is the right arm of the trio
             // Game fills the screen in landscape, so the trio clusters bottom-right.
@@ -351,10 +376,12 @@ public final class PlayerActivity extends AllegroActivity {
             centerParams.setMargins(0, 0, dp(20), dp(8));
         }
 
+        gamePadContainer.addView(stick, stickParams);
         gamePadContainer.addView(lBtn, lTop);
         gamePadContainer.addView(rBtn, rTop);
-        gamePadContainer.addView(stick, stickParams);
-        gamePadContainer.addView(actionRow, faceParams);
+        gamePadContainer.addView(l2Btn, l2Top);
+        gamePadContainer.addView(r2Btn, r2Top);
+        gamePadContainer.addView(facePad, faceParams);
         gamePadContainer.addView(centerRow, centerParams);
 
         gamePad = gamePadContainer;
@@ -632,7 +659,7 @@ public final class PlayerActivity extends AllegroActivity {
         returningToLibrary = true;
         releaseStick();
         nativeSetGameMouse(0, 0, false);
-        for (View view : new java.util.ArrayList<>(heldControls.keySet())) releaseControl(view);
+        for (View view : new java.util.ArrayList<>(heldEngine.keySet())) releaseEngineControl(view);
         releaseMenuKey();
         nativeRequestQuit();
     }
@@ -725,13 +752,20 @@ public final class PlayerActivity extends AllegroActivity {
             l.topMargin = top; lBtn.setLayoutParams(l);
             FrameLayout.LayoutParams r = (FrameLayout.LayoutParams) rBtn.getLayoutParams();
             r.topMargin = top; rBtn.setLayoutParams(r);
+            if (l2Btn != null) {
+                int l2Top = top + (sc(78) - sc(64)) / 2;
+                FrameLayout.LayoutParams l2 = (FrameLayout.LayoutParams) l2Btn.getLayoutParams();
+                l2.topMargin = l2Top; l2Btn.setLayoutParams(l2);
+                FrameLayout.LayoutParams r2 = (FrameLayout.LayoutParams) r2Btn.getLayoutParams();
+                r2.topMargin = l2Top; r2Btn.setLayoutParams(r2);
+            }
         }
 
         // Map/Start/cog stay where the layout put them (centred bottom in portrait,
         // bottom-right in landscape) — the game fills the screen, so no band math.
     }
 
-    /** Moves the L/cog/R row to sit just below the actual scaled game (reported
+    /** Moves the L/L2/R/R2 row to sit just below the actual scaled game (reported
      *  natively in pixels), so it lands on the black deck on any screen. */
     private void placeShoulderRow() {
         if (!padPortrait || lBtn == null) return;
@@ -743,45 +777,75 @@ public final class PlayerActivity extends AllegroActivity {
         // The gear now lives only in the centre trio, inside the pad.
         FrameLayout.LayoutParams r = (FrameLayout.LayoutParams) rBtn.getLayoutParams();
         r.topMargin = top; rBtn.setLayoutParams(r);
+        if (l2Btn != null) {
+            int l2Top = top + (sc(78) - sc(64)) / 2;
+            FrameLayout.LayoutParams l2 = (FrameLayout.LayoutParams) l2Btn.getLayoutParams();
+            l2.topMargin = l2Top; l2Btn.setLayoutParams(l2);
+            FrameLayout.LayoutParams r2 = (FrameLayout.LayoutParams) r2Btn.getLayoutParams();
+            r2.topMargin = l2Top; r2Btn.setLayoutParams(r2);
+        }
+        if (stick != null && centerRow != null && gamePadContainer != null
+                && centerRow.getTop() > 0 && stick.getHeight() > 0) {
+            int midY = (Math.max(0, gb - padTopInset) + centerRow.getTop()) / 2;
+            int bottomMargin = gamePadContainer.getHeight() - midY - stick.getHeight() / 2;
+            if (bottomMargin > 0) {
+                FrameLayout.LayoutParams sp = (FrameLayout.LayoutParams) stick.getLayoutParams();
+                if (Math.abs(sp.bottomMargin - bottomMargin) > 2) {
+                    sp.bottomMargin = bottomMargin;
+                    stick.setLayoutParams(sp);
+                }
+            }
+        }
+        if (facePad != null && stick != null && stick.getHeight() > 0 && facePad.getHeight() > 0) {
+            int delta = (stick.getTop() + stick.getBottom()) / 2 - (facePad.getTop() + facePad.getBottom()) / 2;
+            FrameLayout.LayoutParams fp = (FrameLayout.LayoutParams) facePad.getLayoutParams();
+            int nextBottom = fp.bottomMargin - delta;
+            if (Math.abs(delta) > 2 && nextBottom > 0) {
+                fp.bottomMargin = nextBottom;
+                facePad.setLayoutParams(fp);
+            }
+        }
     }
 
-    private TextView makeControl(String label, int keyCode, int size) {
+    private TextView makePadControl(final int padSlot, String label, int size) {
         TextView button = new TextView(this);
         button.setText(label);
         button.setTextColor(Color.WHITE);
-        button.setTextSize(label.length() > 1 ? 13 : 22);
+        button.setTextSize(label.length() > 1 ? 14 : 22);
         button.setGravity(Gravity.CENTER);
         button.setFocusable(false);
         button.setBackground(background(false));
         button.setOnTouchListener((view, event) -> {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-                if (!heldControls.containsKey(view)) {
-                    heldControls.put(view, keyCode);
-                    // Both paths are needed: the key event drives the main game loop,
-                    // while held state is what blocking screens (title, file select)
-                    // actually read.
-                    sendKey(keyCode, KeyEvent.ACTION_DOWN);
-                    int compat = compatScancode(keyCode);
-                    if (compat >= 0) nativeSetGameKey(compat, true);
+                if (!heldEngine.containsKey(view)) {
+                    int btn = padBinding(padActiveProfile(), padSlot);
+                    heldEngine.put(view, btn);
+                    nativeSetGameButton(btn, true);
                     view.setBackground(background(true));
                 }
                 return true;
             }
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_UP) {
-                mainHandler.postDelayed(() -> releaseControl(view), 250);
+                mainHandler.postDelayed(() -> releaseEngineControl(view), TAP_RELEASE_MS);
                 return true;
             }
             return true;
         });
 
-        // Size is supplied by the parent for the d-pad. Face buttons use a
-        // comfortably tappable square with a small gap between controls.
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(size, size);
         params.setMargins(sc(11), sc(11), sc(11), sc(11));
         button.setLayoutParams(params);
-        padViews.put(keyCode, button);
+        engineViews.put(padBinding(padActiveProfile(), padSlot), button);
         return button;
+    }
+
+    private void releaseEngineControl(View view) {
+        Integer btn = heldEngine.remove(view);
+        if (btn != null) {
+            nativeSetGameButton(btn, false);
+            view.setBackground(background(false));
+        }
     }
 
     private GradientDrawable background(boolean pressed) {
@@ -836,16 +900,122 @@ public final class PlayerActivity extends AllegroActivity {
     }
 
     // --------------------------------------------------------------- gamepad
-    // A physical controller is mapped onto the SAME bindings the on-screen pad
-    // presses (Z/X/W/Q, Space, Enter, arrows), so it works no matter which
-    // control scheme is active — exactly like the touch pad does.
+    // Both physical gamepads and the on-screen touch pad map directly to ZC's
+    // engine button indices (btnUp=0..btnEx4=13) with three saved profiles each.
+
+    private static final int BTN_UP = 0, BTN_DOWN = 1, BTN_LEFT = 2, BTN_RIGHT = 3;
+    private static final int BTN_A = 4, BTN_B = 5, BTN_S = 6, BTN_L = 7, BTN_R = 8, BTN_P = 9;
+    private static final int BTN_EX1 = 10, BTN_EX2 = 11, BTN_EX3 = 12, BTN_EX4 = 13;
+
+    private static final int CTRL_PROFILE_COUNT = 3;
+    private static final long HOLD_MS = 300L;
+    private static final long TAP_RELEASE_MS = 250L;
+
+    private static final int[] CTRL_ACTIONS = {
+            BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT,
+            BTN_A, BTN_B, BTN_S, BTN_L, BTN_R, BTN_P,
+            BTN_EX1, BTN_EX2, BTN_EX3, BTN_EX4
+    };
+    private static final String[] CTRL_ACTION_NAMES = {
+            "Up", "Down", "Left", "Right",
+            "A", "B", "Start", "L", "R", "Map (Select)",
+            "X (Ex1)", "Y (Ex2)", "Ex3 (L2)", "Ex4 (R2)"
+    };
+    private static final int[] CTRL_PAD_BUTTONS = {
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B,
+            KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
+            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
+            KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2,
+            KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT,
+            KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR
+    };
+    private static final String[] CTRL_PAD_LABELS = {
+            "A", "B", "X", "Y",
+            "L1 (LB)", "R1 (RB)", "L2 (LT)", "R2 (RT)",
+            "Start", "Select", "L3 (stick click)", "R3 (stick click)"
+    };
+    private static final String[] PAD_IDS = {
+            "a", "b", "x", "y", "l", "r", "l2", "r2", "start", "map"
+    };
+    private static final String[] PAD_LABELS = {
+            "A", "B", "X", "Y", "L", "R", "L2 (Ex3)", "R2 (Ex4)", "Start", "Map"
+    };
+    private static final int[] PAD_DEFAULT = {
+            BTN_A, BTN_B, BTN_EX1, BTN_EX2, BTN_L, BTN_R, BTN_EX3, BTN_EX4, BTN_S, BTN_P
+    };
 
     /** Directions currently held, so a key-up and an axis-at-rest cannot fight. */
     private final java.util.HashSet<Integer> gamepadDirs = new java.util.HashSet<>();
+    /** Trigger axes currently held (KEYCODE_BUTTON_L2 / R2). */
+    private final java.util.HashSet<Integer> gamepadTriggers = new java.util.HashSet<>();
 
-    /** On-screen button per pad keycode, so a controller press can light the same
-     *  glyph the finger would. Filled by makeControl(). */
+    /** On-screen button per pad keycode (legacy) and per engine button index. */
     private final Map<Integer, TextView> padViews = new HashMap<>();
+    private final Map<View, Integer> heldEngine = new HashMap<>();
+    private final Map<Integer, TextView> engineViews = new HashMap<>();
+
+    private android.content.SharedPreferences ctrlPrefs() {
+        return getSharedPreferences("zquestclassic", MODE_PRIVATE);
+    }
+
+    private int ctrlActiveProfile() {
+        return ctrlPrefs().getInt("ctrl-active", 0);
+    }
+
+    private String ctrlProfileName(int p) {
+        String custom = ctrlPrefs().getString("ctrl-p" + p + ".name", null);
+        if (custom != null && !custom.isEmpty()) return custom;
+        return p == 0 ? "Default" : ("Profile " + (p + 1));
+    }
+
+    private static int ctrlDefaultBinding(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BUTTON_A: return BTN_A;
+            case KeyEvent.KEYCODE_BUTTON_B: return BTN_B;
+            case KeyEvent.KEYCODE_BUTTON_X: return BTN_EX1;
+            case KeyEvent.KEYCODE_BUTTON_Y: return BTN_EX2;
+            case KeyEvent.KEYCODE_BUTTON_L1: return BTN_L;
+            case KeyEvent.KEYCODE_BUTTON_R1: return BTN_R;
+            case KeyEvent.KEYCODE_BUTTON_L2: return BTN_EX3;
+            case KeyEvent.KEYCODE_BUTTON_R2: return BTN_EX4;
+            case KeyEvent.KEYCODE_BUTTON_START: return BTN_S;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return BTN_P;
+            default: return -1;
+        }
+    }
+
+    private int ctrlBinding(int profile, int keyCode) {
+        return ctrlPrefs().getInt("ctrl-p" + profile + ".b" + keyCode, ctrlDefaultBinding(keyCode));
+    }
+
+    private void ctrlBind(int profile, int keyCode, int action) {
+        ctrlPrefs().edit().putInt("ctrl-p" + profile + ".b" + keyCode, action).apply();
+    }
+
+    private String ctrlActionName(int action) {
+        for (int i = 0; i < CTRL_ACTIONS.length; i++) {
+            if (CTRL_ACTIONS[i] == action) return CTRL_ACTION_NAMES[i];
+        }
+        return "None";
+    }
+
+    private int padActiveProfile() {
+        return ctrlPrefs().getInt("pad-active", 0);
+    }
+
+    private String padProfileName(int p) {
+        String custom = ctrlPrefs().getString("pad-p" + p + ".name", null);
+        if (custom != null && !custom.isEmpty()) return custom;
+        return p == 0 ? "Default" : ("Profile " + (p + 1));
+    }
+
+    private int padBinding(int profile, int slot) {
+        return ctrlPrefs().getInt("pad-p" + profile + "." + PAD_IDS[slot], PAD_DEFAULT[slot]);
+    }
+
+    private void padBind(int profile, int slot, int action) {
+        ctrlPrefs().edit().putInt("pad-p" + profile + "." + PAD_IDS[slot], action).apply();
+    }
 
     /** Mirrors controller input onto the visible pad: press/release a button glyph. */
     private void setPadVisual(int keyCode, boolean down) {
@@ -853,19 +1023,12 @@ public final class PlayerActivity extends AllegroActivity {
         if (v != null) v.setBackground(background(down));
     }
 
-    /** Hardware button -> the pad button's Android keycode. 0 = not one. */
-    private int gamepadButtonKey(int keyCode) {
-        switch (keyCode) {
-            case KeyEvent.KEYCODE_BUTTON_A: return KeyEvent.KEYCODE_Z;           // A
-            case KeyEvent.KEYCODE_BUTTON_B: return KeyEvent.KEYCODE_X;           // B
-            case KeyEvent.KEYCODE_BUTTON_Y: return KeyEvent.KEYCODE_Q;           // L
-            case KeyEvent.KEYCODE_BUTTON_X: return KeyEvent.KEYCODE_W;           // R
-            case KeyEvent.KEYCODE_BUTTON_L1: return KeyEvent.KEYCODE_Q;          // L
-            case KeyEvent.KEYCODE_BUTTON_R1: return KeyEvent.KEYCODE_W;          // R
-            case KeyEvent.KEYCODE_BUTTON_SELECT: return KeyEvent.KEYCODE_SPACE;  // Map
-            case KeyEvent.KEYCODE_BUTTON_START: return KeyEvent.KEYCODE_ENTER;   // Start
-            default: return 0;
-        }
+    private void ctrlApply(int keyCode, boolean down) {
+        int btn = ctrlBinding(ctrlActiveProfile(), keyCode);
+        if (btn < 0) return;
+        nativeSetGameButton(btn, down);
+        TextView v = engineViews.get(btn);
+        if (v != null) v.setBackground(background(down));
     }
 
     /** Hardware d-pad -> engine direction scancode (Allegro KEY_UP/DOWN/LEFT/RIGHT). */
@@ -891,14 +1054,32 @@ public final class PlayerActivity extends AllegroActivity {
         if (event.getAction() == KeyEvent.ACTION_MULTIPLE) return false;
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
         int code = event.getKeyCode();
-        int padKey = gamepadButtonKey(code);
-        if (padKey != 0) {
-            // Same dual path as the on-screen buttons: the key event drives the
-            // game loop, the held state is what blocking prompts read.
-            sendKey(padKey, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP);
-            int compat = compatScancode(padKey);
-            if (compat >= 0) nativeSetGameKey(compat, down);
-            setPadVisual(padKey, down);
+        if (code == KeyEvent.KEYCODE_BUTTON_SELECT || code == KeyEvent.KEYCODE_BUTTON_START) {
+            chordKey(code, down);
+            return true;
+        }
+        if (cogMenuOpen) {
+            switch (code) {
+                case KeyEvent.KEYCODE_DPAD_UP:
+                case KeyEvent.KEYCODE_BUTTON_L1:
+                    if (down) navMove(-1);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                case KeyEvent.KEYCODE_BUTTON_R1:
+                    if (down) navMove(1);
+                    return true;
+                case KeyEvent.KEYCODE_BUTTON_A:
+                    if (down) navActivate();
+                    return true;
+                case KeyEvent.KEYCODE_BUTTON_B:
+                    if (down) menuBack();
+                    return true;
+                default:
+                    break;
+            }
+        }
+        if (ctrlBinding(ctrlActiveProfile(), code) >= 0) {
+            ctrlApply(code, down);
             return true;
         }
         int dir = gamepadDirScancode(code);
@@ -909,7 +1090,7 @@ public final class PlayerActivity extends AllegroActivity {
         return false;
     }
 
-    /** Left stick and d-pad hat -> held direction state, like the thumbstick. */
+    /** Left stick, right stick, triggers and d-pad hat -> engine state. */
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
         int src = event.getSource();
@@ -918,17 +1099,48 @@ public final class PlayerActivity extends AllegroActivity {
         if (!syntheticKey && pad && event.getAction() == MotionEvent.ACTION_MOVE) {
             float x = event.getAxisValue(MotionEvent.AXIS_X);
             float y = event.getAxisValue(MotionEvent.AXIS_Y);
+            if (cogMenuOpen) {
+                float hy = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+                boolean up = y < -0.5f || hy < -0.5f;
+                boolean dn = y > 0.5f || hy > 0.5f;
+                if (up && !stickNavUp) navMove(-1);
+                if (dn && !stickNavDown) navMove(1);
+                stickNavUp = up;
+                stickNavDown = dn;
+                return true;
+            }
             float hx = event.getAxisValue(MotionEvent.AXIS_HAT_X);
             float hy = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
             setGamepadDir(84, y < -0.5f || hy < -0.5f);
             setGamepadDir(85, y > 0.5f || hy > 0.5f);
             setGamepadDir(82, x < -0.5f || hx < -0.5f);
             setGamepadDir(83, x > 0.5f || hx > 0.5f);
+            if (ctrlPrefs().getBoolean("ctrl-rs", true)) {
+                float rx = event.getAxisValue(MotionEvent.AXIS_Z);
+                float ry = event.getAxisValue(MotionEvent.AXIS_RZ);
+                nativeSetGameAxis(0, ry < -0.5f);
+                nativeSetGameAxis(1, ry > 0.5f);
+                nativeSetGameAxis(2, rx < -0.5f);
+                nativeSetGameAxis(3, rx > 0.5f);
+            }
+            float l2 = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
+                    event.getAxisValue(MotionEvent.AXIS_BRAKE));
+            float r2 = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+                    event.getAxisValue(MotionEvent.AXIS_GAS));
+            ctrlTriggerAxis(KeyEvent.KEYCODE_BUTTON_L2, l2 > 0.5f);
+            ctrlTriggerAxis(KeyEvent.KEYCODE_BUTTON_R2, r2 > 0.5f);
             // Move the on-screen knob too, so the pad reflects the real stick.
             if (stick != null && controlsShown()) stick.setFromAxes(x, y);
             return true;
         }
         return super.dispatchGenericMotionEvent(event);
+    }
+
+    private void ctrlTriggerAxis(int keyCode, boolean down) {
+        if (down == gamepadTriggers.contains(keyCode)) return;
+        if (down) gamepadTriggers.add(keyCode);
+        else gamepadTriggers.remove(keyCode);
+        ctrlApply(keyCode, down);
     }
 
     /** Android keycode -> the compat layer's scancode for the same key. */
@@ -1004,6 +1216,10 @@ public final class PlayerActivity extends AllegroActivity {
             return Math.min(bounds.width(), bounds.height()) / 2f - dp(8);
         }
 
+        private float travel() {
+            return radius() * 0.66f;
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             float r = radius();
@@ -1055,9 +1271,14 @@ public final class PlayerActivity extends AllegroActivity {
          *  Visual only — the directions are already driven by the pad bridge. */
         void setFromAxes(float ax, float ay) {
             if (activePointer >= 0) return;
-            float r = radius();
-            knobX = ax * r;
-            knobY = ay * r;
+            float t = travel();
+            float mag = (float) Math.hypot(ax, ay);
+            if (mag > 1f) {
+                ax /= mag;
+                ay /= mag;
+            }
+            knobX = ax * t;
+            knobY = ay * t;
             invalidate();
         }
 
@@ -1072,6 +1293,11 @@ public final class PlayerActivity extends AllegroActivity {
                 dx = dx / distance * r;
                 dy = dy / distance * r;
                 magnitude = 1f;
+            }
+            float t = travel();
+            if (distance > t) {
+                dx = dx / distance * t;
+                dy = dy / distance * t;
             }
             knobX = dx;
             knobY = dy;
@@ -1143,6 +1369,16 @@ public final class PlayerActivity extends AllegroActivity {
         return makeSettingsRow(label, action, -1, false);
     }
 
+    private View makeSettingsNote(String note) {
+        TextView t = new TextView(this);
+        t.setText(note);
+        t.setTextSize(12);
+        t.setTextColor(Color.argb(160, 255, 255, 255));
+        t.setPadding(dp(20), dp(2), dp(20), dp(10));
+        t.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        return t;
+    }
+
     /** Section label for the settings sheet (small, gray, uppercase). */
     private View makeSettingsHeader(String title) {
         TextView h = new TextView(this);
@@ -1201,6 +1437,7 @@ public final class PlayerActivity extends AllegroActivity {
             if (a == MotionEvent.ACTION_CANCEL) view.setBackground(touchHighlight(false));
             return true;
         });
+        row.setOnClickListener(view -> { if (action != null) action.run(); });
         return row;
     }
 
@@ -1375,24 +1612,28 @@ public final class PlayerActivity extends AllegroActivity {
         switch (n) {
             case 7: return 5;          // More Options -> Options
             case 8: return 1;          // Load Quest -> Game
-            case 9: case 10: return 2; // Sound / Control Schemes -> Settings
+            case 9: case 10: return 2; // Sound / Controls -> Settings
             case 11: return 3;         // Configs -> Misc
             case 12: return 7;         // font/scale chooser -> More Options
             case 13: return 1;         // Saves -> Game
+            case 14: case 16: return 10; // Gamepad / On-screen pad -> Controls
+            case 15: return 14;        // Gamepad Buttons -> Gamepad
             default: return 0;         // Home
         }
     }
 
-    /** Shows one native engine-menu page (0 = top, 1..7 = submenus). */
+    /** Shows one native engine-menu page (0 = top, 1..16 = submenus). */
     private void showEnginePage(int n) {
         hideEnginePages();
         if (settingsPanel != null) settingsPanel.setVisibility(View.GONE);
         if (settingsSubPanel != null) settingsSubPanel.setVisibility(View.GONE);
         if (enginePages.size() <= n || enginePages.get(n) == null) buildEnginePage(n);
         View pv = enginePages.get(n);
+        currentPage = n;
         pv.setVisibility(View.VISIBLE);
         centerEnginePage(pv);
         if (menuScrim != null) menuScrim.setVisibility(View.VISIBLE);
+        rebuildNavRows(pv);
     }
 
     /** Forces the modal sheet to the exact centre of its parent (the CENTER
@@ -1708,7 +1949,9 @@ public final class PlayerActivity extends AllegroActivity {
                 break;
             case 2:
                 l.addView(makeSettingsHeader("Settings"));
-                l.addView(makeSettingsRow("Control Schemes", () -> showEnginePage(10), -1, true)); l.addView(makeSettingsRow("Sound", () -> showEnginePage(9), -1, true));                addToggleRow(l, "Show FPS", 9);
+                l.addView(makeSettingsRow("Controls", () -> showEnginePage(10), -1, true));
+                l.addView(makeSettingsRow("Sound", () -> showEnginePage(9), -1, true));
+                addToggleRow(l, "Show FPS", 9);
                 addToggleRow(l, "Cap FPS", 10); addToggleRow(l, "Show Time", 11); addToggleRow(l, "Click to Freeze", 17);
                 addToggleRow(l, "Heart Beep", 12); addToggleRow(l, "Trans. Layers", 13); addToggleRow(l, "Up+A+B Quit", 14);
                 addToggleRow(l, "Volume Keys", 15); addToggleRow(l, "Save Indicator", 16);
@@ -1791,13 +2034,56 @@ public final class PlayerActivity extends AllegroActivity {
                     l.addView(makeSettingsRow("No quests on this device yet", () -> {}));
                 break;
             case 10:
-                l.addView(makeSettingsHeader("Control Schemes"));
-                int[] cbtns = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 };
-                String[] clabels = { "Up", "Down", "Left", "Right", "A", "B",
-                        "Start", "L", "R", "Map", "Ex1", "Ex2", "Ex3", "Ex4" };
-                for (int i = 0; i < cbtns.length; i++)
-                    l.addView(remapRow(cbtns[i], clabels[i]));
+                l.addView(makeSettingsHeader("Controls"));
+                l.addView(makeSettingsNote("Two places to set buttons up, both with the same three profiles."));
+                l.addView(makeSettingsRow("Gamepad", () -> showEnginePage(14), -1, true));
+                l.addView(makeSettingsRow("On-screen pad", () -> showEnginePage(16), -1, true));
                 break;
+            case 14: {
+                l.addView(makeSettingsHeader("Gamepad"));
+                int active = ctrlActiveProfile();
+                for (int i = 0; i < CTRL_PROFILE_COUNT; i++) {
+                    final int p = i;
+                    String name = ctrlProfileName(i);
+                    if (i == active) name = "Active \u2014 " + name;
+                    l.addView(makeSettingsRow(name, () -> {
+                        ctrlPrefs().edit().putInt("ctrl-active", p).apply();
+                        refreshEnginePage(14);
+                    }));
+                }
+                l.addView(makeSettingsRow("Buttons", () -> showEnginePage(15), -1, true));
+                l.addView(ctrlRightStickRow());
+                break;
+            }
+            case 15: {
+                int active = ctrlActiveProfile();
+                l.addView(makeSettingsHeader("Gamepad \u2014 " + ctrlProfileName(active)));
+                for (int i = 0; i < CTRL_PAD_BUTTONS.length; i++) {
+                    l.addView(ctrlBindRow(active, CTRL_PAD_BUTTONS[i], CTRL_PAD_LABELS[i]));
+                }
+                l.addView(makeSettingsNote("Tapping a button picks the game action it sends. D-pad and left stick move; the right stick is the engine's second stick."));
+                break;
+            }
+            case 16: {
+                l.addView(makeSettingsHeader("On-screen pad"));
+                int active = padActiveProfile();
+                for (int i = 0; i < CTRL_PROFILE_COUNT; i++) {
+                    final int p = i;
+                    String name = padProfileName(i);
+                    if (i == active) name = "Active \u2014 " + name;
+                    l.addView(makeSettingsRow(name, () -> {
+                        ctrlPrefs().edit().putInt("pad-active", p).apply();
+                        addTouchControls();
+                        refreshEnginePage(16);
+                    }));
+                }
+                l.addView(makeSettingsHeader("Buttons"));
+                for (int i = 0; i < PAD_LABELS.length; i++) {
+                    l.addView(padBindRow(active, i, PAD_LABELS[i]));
+                }
+                l.addView(makeSettingsNote("What each touch button sends. The stick and d-pad always move."));
+                break;
+            }
             case 11:
                 l.addView(makeSettingsHeader("Configs"));
                 String[] cfgNames = readConfigNames();
@@ -1868,6 +2154,7 @@ public final class PlayerActivity extends AllegroActivity {
             if (a == MotionEvent.ACTION_CANCEL) view.setBackground(touchHighlight(false));
             return true;
         });
+        row.setOnClickListener(v -> pickGameKey(btn, label));
         return row;
     }
 
@@ -1887,6 +2174,113 @@ public final class PlayerActivity extends AllegroActivity {
             .show();
     }
 
+    private View ctrlBindRow(final int profile, final int keyCode, final String label) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setFocusable(false);
+        row.setClickable(true);
+        row.setPadding(dp(20), 0, dp(12), 0);
+        row.setMinimumHeight(dp(54));
+        TextView title = new TextView(this);
+        title.setText(label);
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(16);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(title, new LinearLayout.LayoutParams(0, dp(54), 1f));
+        TextView sub = new TextView(this);
+        sub.setText(ctrlActionName(ctrlBinding(profile, keyCode)));
+        sub.setTextColor(Color.argb(150, 255, 255, 255));
+        sub.setTextSize(14);
+        sub.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(sub, new LinearLayout.LayoutParams(dp(140), dp(54)));
+        row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
+        row.setOnTouchListener((view, event) -> {
+            int a = event.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) view.setBackground(touchHighlight(true));
+            if (a == MotionEvent.ACTION_UP) {
+                view.setBackground(touchHighlight(false));
+                ctrlPickAction(profile, keyCode, label);
+            }
+            if (a == MotionEvent.ACTION_CANCEL) view.setBackground(touchHighlight(false));
+            return true;
+        });
+        row.setOnClickListener(v -> ctrlPickAction(profile, keyCode, label));
+        return row;
+    }
+
+    private void ctrlPickAction(final int profile, final int keyCode, String label) {
+        String[] choices = new String[CTRL_ACTION_NAMES.length + 1];
+        System.arraycopy(CTRL_ACTION_NAMES, 0, choices, 0, CTRL_ACTION_NAMES.length);
+        choices[CTRL_ACTION_NAMES.length] = "None";
+        new AlertDialog.Builder(this)
+            .setTitle(label + " sends")
+            .setItems(choices, (d, w) -> {
+                ctrlBind(profile, keyCode, w < CTRL_ACTIONS.length ? CTRL_ACTIONS[w] : -1);
+                refreshEnginePage(15);
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private View padBindRow(final int profile, final int slot, final String label) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setFocusable(false);
+        row.setClickable(true);
+        row.setPadding(dp(20), 0, dp(12), 0);
+        row.setMinimumHeight(dp(54));
+        TextView title = new TextView(this);
+        title.setText(label);
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(16);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(title, new LinearLayout.LayoutParams(0, dp(54), 1f));
+        TextView sub = new TextView(this);
+        sub.setText(ctrlActionName(padBinding(profile, slot)));
+        sub.setTextColor(Color.argb(150, 255, 255, 255));
+        sub.setTextSize(14);
+        sub.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(sub, new LinearLayout.LayoutParams(dp(140), dp(54)));
+        row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
+        row.setOnTouchListener((view, event) -> {
+            int a = event.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) view.setBackground(touchHighlight(true));
+            if (a == MotionEvent.ACTION_UP) {
+                view.setBackground(touchHighlight(false));
+                padPickAction(profile, slot, label);
+            }
+            if (a == MotionEvent.ACTION_CANCEL) view.setBackground(touchHighlight(false));
+            return true;
+        });
+        row.setOnClickListener(v -> padPickAction(profile, slot, label));
+        return row;
+    }
+
+    private void padPickAction(final int profile, final int slot, String label) {
+        String[] choices = new String[CTRL_ACTION_NAMES.length + 1];
+        System.arraycopy(CTRL_ACTION_NAMES, 0, choices, 0, CTRL_ACTION_NAMES.length);
+        choices[CTRL_ACTION_NAMES.length] = "None";
+        new AlertDialog.Builder(this)
+            .setTitle(label + " sends")
+            .setItems(choices, (d, w) -> {
+                padBind(profile, slot, w < CTRL_ACTIONS.length ? CTRL_ACTIONS[w] : -1);
+                addTouchControls();
+                refreshEnginePage(16);
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private View ctrlRightStickRow() {
+        final boolean on = ctrlPrefs().getBoolean("ctrl-rs", true);
+        return makeSettingsRow("Right stick \u2014 " + (on ? "ON" : "OFF"), () -> {
+            ctrlPrefs().edit().putBoolean("ctrl-rs", !on).apply();
+            refreshEnginePage(14);
+        });
+    }
+
     /** Runs an engine menu action on the game thread, then closes the menu. */
     private void engineAction(int id) {
         nativeMenuAction(id);
@@ -1898,11 +2292,127 @@ public final class PlayerActivity extends AllegroActivity {
     /** True while the modal shows, so a paired F3 unfreezes on close. */
     private boolean cogMenuOpen = false;
 
-    // Shoulder-row buttons; repositioned once the native render reports the real
-    // game bottom, so they sit on the black below the game on any screen.
-    private TextView lBtn, rBtn;
+    // Shoulder-row buttons and face diamond; repositioned once the native render
+    // reports the real game bottom, so they sit on the black below the game.
+    private TextView lBtn, rBtn, l2Btn, r2Btn;
+    private FrameLayout facePad;
     private boolean padPortrait;
     private int padTopInset;
+
+    // Gamepad navigation inside the cog menu + Select+Start chord to toggle it.
+    private int currentPage = 0;
+    private final java.util.List<View> navRows = new java.util.ArrayList<>();
+    private int navIndex = -1;
+    private final Map<View, android.graphics.drawable.Drawable> navBg = new HashMap<>();
+    private boolean stickNavUp = false, stickNavDown = false;
+    private boolean chordSelHeld = false, chordStartHeld = false;
+    private boolean chordArmed = false, chordFired = false;
+    private int chordPending = 0;
+    private Runnable chordRunnable;
+
+    private void rebuildNavRows(View page) {
+        for (Map.Entry<View, android.graphics.drawable.Drawable> e : navBg.entrySet()) {
+            e.getKey().setBackground(e.getValue());
+        }
+        navRows.clear();
+        navBg.clear();
+        navIndex = -1;
+        if (page instanceof android.widget.ScrollView) {
+            View child = ((android.widget.ScrollView) page).getChildAt(0);
+            if (child instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) child;
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    View row = group.getChildAt(i);
+                    if (row.isClickable()) navRows.add(row);
+                }
+            }
+        }
+    }
+
+    private void navSelect(int idx) {
+        if (navRows.isEmpty()) return;
+        int clamped = Math.max(0, Math.min(navRows.size() - 1, idx));
+        for (int i = 0; i < navRows.size(); i++) {
+            View row = navRows.get(i);
+            if (i == clamped) {
+                if (!navBg.containsKey(row)) navBg.put(row, row.getBackground());
+                row.setBackground(touchHighlight(true));
+            } else if (navBg.containsKey(row)) {
+                row.setBackground(navBg.remove(row));
+            }
+        }
+        navIndex = clamped;
+        View sel = navRows.get(clamped);
+        sel.requestRectangleOnScreen(new android.graphics.Rect(0, 0, sel.getWidth(), sel.getHeight()), true);
+    }
+
+    private void navMove(int delta) {
+        if (navRows.isEmpty()) return;
+        navSelect(navIndex < 0 ? 0 : navIndex + delta);
+    }
+
+    private void navActivate() {
+        if (navIndex < 0 || navIndex >= navRows.size()) return;
+        navRows.get(navIndex).performClick();
+    }
+
+    private void menuBack() {
+        if (!cogMenuOpen) return;
+        if (currentPage == 0) dismissCogMenu();
+        else showEnginePage(backPage(currentPage));
+    }
+
+    private void toggleCogMenu() {
+        if (cogMenuOpen) dismissCogMenu();
+        else openCogMenu();
+    }
+
+    private void chordKey(final int code, boolean down) {
+        if (code == KeyEvent.KEYCODE_BUTTON_SELECT) chordSelHeld = down;
+        else chordStartHeld = down;
+        if (down) {
+            if (chordSelHeld && chordStartHeld) {
+                cancelChordTimer();
+                if (chordFired) {
+                    ctrlApply(chordPending, false);
+                    chordFired = false;
+                }
+                chordPending = 0;
+                chordArmed = true;
+                toggleCogMenu();
+                return;
+            }
+            chordPending = code;
+            chordFired = false;
+            chordArmed = false;
+            chordRunnable = () -> {
+                if (chordPending != code || chordArmed) return;
+                chordFired = true;
+                ctrlApply(code, true);
+            };
+            mainHandler.postDelayed(chordRunnable, HOLD_MS);
+            return;
+        }
+        cancelChordTimer();
+        if (chordArmed) {
+            chordArmed = false;
+            chordPending = 0;
+        } else if (chordPending == code) {
+            chordPending = 0;
+            if (chordFired) {
+                chordFired = false;
+                ctrlApply(code, false);
+            } else {
+                ctrlApply(code, true);
+                mainHandler.postDelayed(() -> ctrlApply(code, false), TAP_RELEASE_MS);
+            }
+        }
+    }
+
+    private void cancelChordTimer() {
+        if (chordRunnable != null) mainHandler.removeCallbacks(chordRunnable);
+        chordRunnable = null;
+    }
 
     /** Opens the cog as a centered, dimmed modal: pad hidden, game paused. */
     private void openCogMenu() {
@@ -1916,6 +2426,12 @@ public final class PlayerActivity extends AllegroActivity {
     /** Closes the modal: unfreezes the game (pad visibility is untouched). */
     private void dismissCogMenu() {
         hideEnginePages();
+        for (Map.Entry<View, android.graphics.drawable.Drawable> e : navBg.entrySet()) {
+            e.getKey().setBackground(e.getValue());
+        }
+        navRows.clear();
+        navBg.clear();
+        navIndex = -1;
         if (cogMenuOpen) {
             cogMenuOpen = false;
             nativeSetPaused(false);   // deterministic resume
@@ -2102,7 +2618,7 @@ public final class PlayerActivity extends AllegroActivity {
         releaseStick();
         // A dialog spins on gui_mouse_b(); a button left down would hang it.
         nativeSetGameMouse(0, 0, false);
-        for (View view : new java.util.ArrayList<>(heldControls.keySet())) releaseControl(view);
+        for (View view : new java.util.ArrayList<>(heldEngine.keySet())) releaseEngineControl(view);
         
         // Release menu key if held
         if (menuHeld) {

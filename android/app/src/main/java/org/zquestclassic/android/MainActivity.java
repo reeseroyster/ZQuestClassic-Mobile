@@ -683,8 +683,19 @@ public final class MainActivity extends Activity {
         return names;
     }
 
+    private java.util.Set<String> importedSources() {
+        return new java.util.HashSet<>(getSharedPreferences("zquestclassic", MODE_PRIVATE)
+                .getStringSet("imported-sources", new java.util.HashSet<>()));
+    }
+
+    private void rememberSources(java.util.Set<String> sources) {
+        getSharedPreferences("zquestclassic", MODE_PRIVATE)
+                .edit().putStringSet("imported-sources", sources).apply();
+    }
+
     /** Like walkAndImport, but skips any quest whose source basename is already in the library. */
     private int walkAndImportNew(ContentResolver cr, Uri tree, String dirId, java.util.Set<String> present) {
+        java.util.Set<String> imported = importedSources();
         int n = 0;
         for (String[] child : treeChildren(cr, tree, dirId)) {
             if (DCMIME_DIR.equals(child[2])) {
@@ -693,9 +704,23 @@ public final class MainActivity extends Activity {
                 String base = child[1] == null ? "" : child[1].trim();
                 String lower = base.toLowerCase(Locale.ROOT);
                 if (lower.endsWith(".qst") || lower.endsWith(".zip")) {
-                    if (present.contains(lower)) continue;   // already imported
+                    String stem = (lower.endsWith(".zip") || lower.endsWith(".qst"))
+                            ? lower.substring(0, lower.length() - 4) : lower;
+                    if (present.contains(lower) || present.contains(stem) || imported.contains(lower)) {
+                        if (lower.endsWith(".qst")) {
+                            getSharedPreferences("zquestclassic", MODE_PRIVATE)
+                                    .edit().putString("src-of:" + base, base).apply();
+                        }
+                        continue;
+                    }
                     Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, child[0]);
-                    try { copyQuestIntoLibrary(doc); present.add(lower); n++; } catch (Exception ignored) { }
+                    try {
+                        copyQuestIntoLibrary(doc);
+                        present.add(lower);
+                        imported.add(lower);
+                        n++;
+                    } catch (Exception ignored) { }
+                    rememberSources(imported);
                 }
             }
         }
