@@ -360,9 +360,16 @@ public final class MainActivity extends Activity {
     private File findFirstQst(File dir) {
         File[] files = dir.listFiles();
         if (files == null) return null;
+        java.util.Arrays.sort(files, java.util.Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
         for (File file : files) {
             if (file.isFile() && file.getName().toLowerCase(Locale.ROOT).endsWith(".qst")) {
                 return file;
+            }
+        }
+        for (File file : files) {
+            if (file.isDirectory() && !file.getName().startsWith(".")) {
+                File nested = findFirstQst(file);
+                if (nested != null) return nested;
             }
         }
         return null;
@@ -634,18 +641,185 @@ public final class MainActivity extends Activity {
         });
     }
 
-    /** Recursively imports every .qst/.zip under a SAF tree directory; returns how many succeeded. */
+    private static final String[] MUSIC_EXTENSIONS = {
+        ".it", ".mod", ".mp3", ".ogg", ".s3m", ".spc", ".gym", ".nsf", ".gbs", ".vgm", ".xm", ".mid", ".midi"
+    };
+
+    private static boolean isMusicFileName(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (String ext : MUSIC_EXTENSIONS) {
+            if (lower.endsWith(ext)) return true;
+        }
+        return false;
+    }
+
+    /** Preserves exact characters needed by zcmusic filename matching, rejecting path traversal. */
+    private static String safeRawFileName(String name) {
+        if (name == null) return null;
+        String trimmed = name.trim();
+        if (trimmed.isEmpty() || trimmed.equals(".") || trimmed.equals("..")
+                || trimmed.contains("/") || trimmed.contains("\\")) {
+            return null;
+        }
+        return trimmed;
+    }
+
+    /** Queries document size in bytes for a SAF document Uri, or -1 if unavailable. */
+    private long queryDocumentSize(ContentResolver cr, Uri doc) {
+        try (Cursor c = cr.query(doc, new String[]{ OpenableColumns.SIZE }, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
+        } catch (Exception ignored) { }
+        return -1;
+    }
+
+    /** Copies a SAF document to dst unless dst already exists with the same non-zero size. Returns true if copied. */
+    private boolean copySafFileIfNeeded(ContentResolver cr, Uri doc, File dst) throws Exception {
+        long srcSize = queryDocumentSize(cr, doc);
+        if (dst.isFile() && dst.length() > 0 && (srcSize < 0 || dst.length() == srcSize)) {
+            return false;
+        }
+        File parent = dst.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            throw new IllegalStateException("cannot create dir " + parent.getName());
+        }
+        try (InputStream in = cr.openInputStream(doc)) {
+            if (in == null) throw new IllegalStateException("cannot open " + dst.getName());
+            copyLimited(in, new FileOutputStream(dst));
+        }
+        return true;
+    }
+
+    /** Returns true if a SAF directory contains music files and no .qst/.zip files. */
+    private boolean isMusicOnlyTreeDir(ContentResolver cr, Uri tree, String dirId) {
+        boolean hasMusic = false;
+        for (String[] c : treeChildren(cr, tree, dirId)) {
+            if (DCMIME_DIR.equals(c[2])) continue;
+            String n = c[1] == null ? "" : c[1].toLowerCase(Locale.ROOT);
+            if (n.endsWith(".qst") || n.endsWith(".zip")) return false;
+            if (isMusicFileName(n)) hasMusic = true;
+        }
+        return hasMusic;
+    }
+
+    /** Copies all music files (and nested folders) from a SAF directory into dstDir. Returns count copied. */
+    private int copyMusicTreeDir(ContentResolver cr, Uri tree, String srcDirId, File dstDir) throws Exception {
+        int copied = 0;
+        for (String[] c : treeChildren(cr, tree, srcDirId)) {
+            String raw = safeRawFileName(c[1]);
+            if (raw == null || raw.startsWith(".")) continue;
+            if (DCMIME_DIR.equals(c[2])) {
+                copied += copyMusicTreeDir(cr, tree, c[0], new File(dstDir, raw));
+            } else if (isMusicFileName(raw)) {
+                Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, c[0]);
+                if (copySafFileIfNeeded(cr, doc, new File(dstDir, raw))) copied++;
+            }
+        }
+        return copied;
+    }
+
+    /**
+     * Collects sibling music files and music subdirectories (music/, <qst>_music/, or
+     * any subfolder holding music files and no quests) next to a .qst in a SAF folder.
+     */
+    private void collectSiblingMusic(ContentResolver cr, Uri tree, String qstName,
+            List<String[]> siblings, List<String[]> outMusicFiles, List<String[]> outMusicDirs) {
+        String qstMusicDir = (qstName + "_music").toLowerCase(Locale.ROOT);
+        for (String[] sib : siblings) {
+            if (sib[1] == null) continue;
+            String lower = sib[1].toLowerCase(Locale.ROOT);
+            if (DCMIME_DIR.equals(sib[2])) {
+                if (lower.startsWith(".")) continue;
+                if (lower.equals("music") || lower.equals(qstMusicDir) || isMusicOnlyTreeDir(cr, tree, sib[0])) {
+                    outMusicDirs.add(sib);
+                }
+            } else if (isMusicFileName(lower)) {
+                outMusicFiles.add(sib);
+            }
+        }
+    }
+
+    /**
+     * Imports a .qst from a SAF folder along with any sibling music files or music
+     * subfolders. If the quest was previously imported as a bare files/quests/<name>.qst
+     * without its music, migrates it into files/quests/<stem>/ so saves stay intact
+     * (saves are keyed by quest stem) and external music is found.
+     * Returns true if the quest or any music file was newly copied.
+     */
+    private boolean importFolderQstWithMusic(ContentResolver cr, Uri tree, String qstDocId,
+            String qstName, List<String[]> siblings, boolean onlySyncMusicIfPresent) throws Exception {
+        List<String[]> musicFiles = new ArrayList<>();
+        List<String[]> musicDirs = new ArrayList<>();
+        collectSiblingMusic(cr, tree, qstName, siblings, musicFiles, musicDirs);
+        boolean hasMusic = !musicFiles.isEmpty() || !musicDirs.isEmpty();
+
+        Uri qstUri = DocumentsContract.buildDocumentUriUsingTree(tree, qstDocId);
+        if (!hasMusic) {
+            if (onlySyncMusicIfPresent) return false;
+            copyQuestIntoLibrary(qstUri);
+            return true;
+        }
+
+        copyResourcesIfNeeded();
+        File quests = new File(getFilesDir(), "quests");
+        if (!quests.isDirectory() && !quests.mkdirs()) throw new IllegalStateException("cannot create quests dir");
+
+        String safeQst = safeBaseName(qstName);
+        String stemDirName = safeFileComponent(stripQstSuffix(safeQst));
+        File questDir = new File(quests, stemDirName);
+        if (!questDir.isDirectory() && !questDir.mkdirs()) {
+            throw new IllegalStateException("cannot create quest dir " + stemDirName);
+        }
+
+        boolean changed = false;
+        File dstQst = new File(questDir, safeQst);
+        if (copySafFileIfNeeded(cr, qstUri, dstQst)) changed = true;
+
+        // Migrate any earlier flat import (files/quests/<name>.qst) so the library
+        // does not show a duplicate entry without music.
+        File legacyFlat = new File(quests, safeQst);
+        if (legacyFlat.isFile() && dstQst.isFile()) {
+            legacyFlat.delete();
+            changed = true;
+        }
+
+        for (String[] mf : musicFiles) {
+            String raw = safeRawFileName(mf[1]);
+            if (raw == null) continue;
+            Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, mf[0]);
+            if (copySafFileIfNeeded(cr, doc, new File(questDir, raw))) changed = true;
+        }
+        for (String[] md : musicDirs) {
+            String raw = safeRawFileName(md[1]);
+            if (raw == null) continue;
+            if (copyMusicTreeDir(cr, tree, md[0], new File(questDir, raw)) > 0) changed = true;
+        }
+        return changed;
+    }
+
+    /** Recursively imports every .qst/.zip (plus sibling music) under a SAF tree directory; returns how many succeeded. */
     private int walkAndImport(ContentResolver cr, Uri tree, String dirId) {
         int n = 0;
-        for (String[] child : treeChildren(cr, tree, dirId)) {
-            if (DCMIME_DIR.equals(child[2])) {
+        List<String[]> children = treeChildren(cr, tree, dirId);
+        java.util.Set<String> musicDirIds = new java.util.HashSet<>();
+        for (String[] child : children) {
+            if (DCMIME_DIR.equals(child[2])) continue;
+            String base = child[1] == null ? "" : child[1].trim();
+            String lower = base.toLowerCase(Locale.ROOT);
+            if (lower.endsWith(".qst")) {
+                List<String[]> mf = new ArrayList<>();
+                List<String[]> md = new ArrayList<>();
+                collectSiblingMusic(cr, tree, base, children, mf, md);
+                for (String[] d : md) musicDirIds.add(d[0]);
+                try { importFolderQstWithMusic(cr, tree, child[0], base, children, false); n++; } catch (Exception ignored) { }
+            } else if (lower.endsWith(".zip")) {
+                Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, child[0]);
+                try { copyQuestIntoLibrary(doc); n++; } catch (Exception ignored) { }
+            }
+        }
+        for (String[] child : children) {
+            if (DCMIME_DIR.equals(child[2]) && !musicDirIds.contains(child[0])) {
                 n += walkAndImport(cr, tree, child[0]);
-            } else {
-                String name = child[1] == null ? "" : child[1].toLowerCase(Locale.ROOT);
-                if (name.endsWith(".qst") || name.endsWith(".zip")) {
-                    Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, child[0]);
-                    try { copyQuestIntoLibrary(doc); n++; } catch (Exception ignored) { }
-                }
             }
         }
         return n;
@@ -667,7 +841,7 @@ public final class MainActivity extends Activity {
             try {
                 final int added = walkAndImportNew(getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), present);
                 if (added > 0) runOnUiThread(() -> {
-                    Toast.makeText(this, "Added " + added + " new quest(s) from your folder.", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "Synced " + added + " quest(s) from your folder.", Toast.LENGTH_LONG).show();
                     refreshLibrary();
                 });
             } catch (Exception ignored) { }
@@ -693,26 +867,49 @@ public final class MainActivity extends Activity {
                 .edit().putStringSet("imported-sources", sources).apply();
     }
 
-    /** Like walkAndImport, but skips any quest whose source basename is already in the library. */
+    /** Like walkAndImport, but skips quests already in the library unless they have unsynced sibling music. */
     private int walkAndImportNew(ContentResolver cr, Uri tree, String dirId, java.util.Set<String> present) {
         java.util.Set<String> imported = importedSources();
         int n = 0;
-        for (String[] child : treeChildren(cr, tree, dirId)) {
-            if (DCMIME_DIR.equals(child[2])) {
-                n += walkAndImportNew(cr, tree, child[0], present);
-            } else {
-                String base = child[1] == null ? "" : child[1].trim();
-                String lower = base.toLowerCase(Locale.ROOT);
-                if (lower.endsWith(".qst") || lower.endsWith(".zip")) {
-                    String stem = (lower.endsWith(".zip") || lower.endsWith(".qst"))
-                            ? lower.substring(0, lower.length() - 4) : lower;
-                    if (present.contains(lower) || present.contains(stem) || imported.contains(lower)) {
-                        if (lower.endsWith(".qst")) {
-                            getSharedPreferences("zquestclassic", MODE_PRIVATE)
-                                    .edit().putString("src-of:" + base, base).apply();
+        List<String[]> children = treeChildren(cr, tree, dirId);
+        java.util.Set<String> musicDirIds = new java.util.HashSet<>();
+        for (String[] child : children) {
+            if (DCMIME_DIR.equals(child[2])) continue;
+            String base = child[1] == null ? "" : child[1].trim();
+            String lower = base.toLowerCase(Locale.ROOT);
+            if (lower.endsWith(".qst") || lower.endsWith(".zip")) {
+                String stem = lower.substring(0, lower.length() - 4);
+                boolean alreadyThere = present.contains(lower) || present.contains(stem) || imported.contains(lower);
+                if (lower.endsWith(".qst")) {
+                    List<String[]> mf = new ArrayList<>();
+                    List<String[]> md = new ArrayList<>();
+                    collectSiblingMusic(cr, tree, base, children, mf, md);
+                    for (String[] d : md) musicDirIds.add(d[0]);
+                    if (alreadyThere) {
+                        getSharedPreferences("zquestclassic", MODE_PRIVATE)
+                                .edit().putString("src-of:" + base, base).apply();
+                        // Even when the .qst was already imported, sync any sibling
+                        // music files / music/ subfolder (also migrates flat imports).
+                        if (!mf.isEmpty() || !md.isEmpty()) {
+                            try {
+                                if (importFolderQstWithMusic(cr, tree, child[0], base, children, true)) {
+                                    present.add(stem);
+                                    n++;
+                                }
+                            } catch (Exception ignored) { }
                         }
                         continue;
                     }
+                    try {
+                        importFolderQstWithMusic(cr, tree, child[0], base, children, false);
+                        present.add(lower);
+                        present.add(stem);
+                        imported.add(lower);
+                        n++;
+                    } catch (Exception ignored) { }
+                    rememberSources(imported);
+                } else {
+                    if (alreadyThere) continue;
                     Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, child[0]);
                     try {
                         copyQuestIntoLibrary(doc);
@@ -722,6 +919,11 @@ public final class MainActivity extends Activity {
                     } catch (Exception ignored) { }
                     rememberSources(imported);
                 }
+            }
+        }
+        for (String[] child : children) {
+            if (DCMIME_DIR.equals(child[2]) && !musicDirIds.contains(child[0])) {
+                n += walkAndImportNew(cr, tree, child[0], present);
             }
         }
         return n;
