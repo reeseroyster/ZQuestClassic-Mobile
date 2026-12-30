@@ -139,10 +139,21 @@ jobs:
             chmod 600 "$HOME/.android/debug.keystore"
           fi
 
+      # Gradle prefers $XDG_CONFIG_HOME/.android over ~/.android, so point it at the
+      # restored key. Otherwise it silently makes a new one.
       - name: Assemble debug APK
         run: |
+          export ANDROID_USER_HOME="$HOME/.android"
           cd android
           ./gradlew --no-daemon :app:assembleDebug
+
+      # Android refuses an update signed with a different key.
+      - name: Check the signing key
+        if: github.event_name != 'pull_request'
+        run: |
+          APK="$(ls android/app/build/outputs/apk/debug/ZQuestClassicMobile-*.apk | head -1)"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | tee certs.txt
+          grep -q 5a2529f5c911d398e9a6d5c4a80949660def65e9a99fc1f0343d76e599e774d4 certs.txt
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
