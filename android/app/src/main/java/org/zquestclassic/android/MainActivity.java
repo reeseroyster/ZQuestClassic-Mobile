@@ -233,7 +233,8 @@ public final class MainActivity extends Activity {
             java.util.Collections.sort(rows, java.util.Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
             for (File qstFile : rows) {
                 String name = stripQstSuffix(qstFile.getName());
-                shelfItems.add(new QuestShelf.Item(name, qstFile, new File(covers, name + ".png")));
+                shelfItems.add(new QuestShelf.Item(name, qstFile, new File(covers, name + ".png"),
+                        new File(new File(getFilesDir(), "saves"), "standalone-" + name + ".sav")));
             }
         }
 

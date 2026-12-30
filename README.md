@@ -63,6 +63,12 @@ across a few different quests.
     </td>
   </tr>
   <tr>
+    <td colspan="2" align="center">
+      <img src="./.github/screenshots/library-landscape.png" width="560" alt="ZQuest Classic Mobile quest library, landscape"><br>
+      <em>Quest library · landscape</em>
+    </td>
+  </tr>
+  <tr>
     <td align="center">
       <img src="./.github/screenshots/gameplay.png" width="560" alt="ZQuest Classic Mobile gameplay, landscape"><br>
       <em>Gameplay · landscape</em>

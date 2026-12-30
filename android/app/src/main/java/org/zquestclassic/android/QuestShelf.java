@@ -28,17 +28,18 @@ import java.util.Random;
 /**
  * The library as a shelf of game covers. A cover is the last thing the player saw in
  * that quest (PlayerActivity saves it); quests never played get a generated tile map.
- * Swipe or use a D-pad to move, tap the middle cover or press A to play.
+ * Swipe or use a D-pad to move, tap the big cover or press A to play. Upright, the space
+ * below holds every quest as a small cover; tapping one brings it to the front.
  */
 final class QuestShelf extends View {
     interface OnPlay { void play(File quest); }
 
     static final class Item {
         final String title; final File file; final boolean played; final Bitmap cover;
-        Item(String title, File file, File coverFile) {
+        Item(String title, File file, File coverFile, File saveFile) {
             this.title = title; this.file = file;
             Bitmap b = coverFile.isFile() ? BitmapFactory.decodeFile(coverFile.getPath()) : null;
-            played = b != null;
+            played = b != null || saveFile.isFile();   // saves can predate covers
             cover = b != null ? b : tileMap(title);
         }
     }
@@ -55,7 +56,7 @@ final class QuestShelf extends View {
     private final OnPlay onPlay;
     private final float density;
     private VelocityTracker velocity;
-    private float position, downX, lastX;                     // position is in cards, not pixels
+    private float position, downX, downY, lastX;                     // position is in cards, not pixels
     private boolean dragging;
     private int settled = -1;
 
@@ -95,9 +96,38 @@ final class QuestShelf extends View {
         setContentDescription(items.get(settled).title + ", quest " + (settled + 1) + " of " + items.size() + ". Double tap to play.");
     }
 
-    private float cardH() { return Math.min(getHeight() * 0.62f, getWidth() * 0.72f * 0.75f); }
-    private float cardW() { return cardH() * 4f / 3f; }
-    private float step() { return cardW() * 0.86f; }
+    private static final float RATIO = 8f / 7f;               // a full 256x224 game screen
+    private static final int COLS = 3;
+
+    private boolean upright() { return getHeight() > getWidth(); }
+    private float cardH() { return upright() ? Math.min(getWidth() * .80f / RATIO, getHeight() * .46f) : Math.min(getHeight() * .66f, getWidth() * .5f / RATIO); }
+    private float cardW() { return cardH() * RATIO; }
+    private float cardY() { return upright() ? 14 * density + cardH() / 2 : getHeight() * .44f; }
+    private float step() { return cardW() * (upright() ? .92f : .86f); }
+
+    // The upright grid of small covers.
+    private float gap() { return 12 * density; }
+    private float gridTop() { return cardY() + cardH() / 2 + 96 * density; }
+    private float thumbW() { return (getWidth() - gap() * (COLS + 1)) / COLS; }
+    private float thumbH() { return thumbW() / RATIO; }
+    private int gridRows() { return Math.max(0, (int) ((getHeight() - gridTop()) / (thumbH() + gap()))); }
+    private boolean hasGrid() { return upright() && items.size() > 1 && gridRows() > 0; }
+    /** First row shown, chosen so the selected quest is always on screen. */
+    private int firstRow() {
+        int rows = (items.size() + COLS - 1) / COLS, shown = gridRows();
+        return Math.max(0, Math.min(rows - shown, current() / COLS - shown / 2));
+    }
+    private RectF thumb(int i) {
+        int slot = i - firstRow() * COLS;
+        float x = gap() + (slot % COLS) * (thumbW() + gap()), y = gridTop() + (slot / COLS) * (thumbH() + gap());
+        return new RectF(x, y, x + thumbW(), y + thumbH());
+    }
+    private int thumbAt(float x, float y) {
+        if (!hasGrid()) return -1;
+        int from = firstRow() * COLS, to = Math.min(items.size(), from + gridRows() * COLS);
+        for (int i = from; i < to; i++) if (thumb(i).contains(x, y)) return i;
+        return -1;
+    }
 
     @Override protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
@@ -109,6 +139,7 @@ final class QuestShelf extends View {
         Rect src = crop(now.cover, w / (float) h);
         smooth.setAlpha(95);
         c.drawBitmap(now.cover, src, new RectF(0, 0, w, h), smooth);
+        fill.setColor(0xFF000000);                            // the paint's alpha also scales the gradient
         fill.setShader(new LinearGradient(0, 0, 0, h, new int[]{0xE60B0F0C, 0x660B0F0C, 0xFF0B0F0C}, new float[]{0, .45f, 1}, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, h, fill);
         fill.setShader(null);
@@ -117,21 +148,34 @@ final class QuestShelf extends View {
         for (int d = 3; d >= 1; d--) { card(c, mid - d); card(c, mid + d); }
         card(c, mid);
 
-        float base = h * 0.44f + cardH() / 2f;
+        float base = cardY() + cardH() / 2f, room = upright() ? 84 * density : h - base;
         text.setColor(CREAM);
         text.setTextSize(Math.min(22 * density, w / 20f));
+        float full = text.measureText(now.title.toUpperCase(java.util.Locale.ROOT));
+        if (full > w * .92f) text.setTextSize(text.getTextSize() * Math.max(.6f, w * .92f / full));
         String title = TextUtils.ellipsize(now.title.toUpperCase(java.util.Locale.ROOT), text, w * .92f, TextUtils.TruncateAt.END).toString();
-        c.drawText(title, w / 2f, base + (h - base) * .48f, text);
+        c.drawText(title, w / 2f, base + room * .52f, text);
         text.setTextSize(Math.min(11 * density, w / 34f));
         text.setColor(GOLD);
-        c.drawText(now.played ? "PRESS TO CONTINUE" : "NEW QUEST", w / 2f, base + (h - base) * .80f, text);
+        c.drawText(now.played ? "PRESS TO CONTINUE" : "NEW QUEST", w / 2f, base + room * .82f, text);
+
+        if (!hasGrid()) return;
+        int from = firstRow() * COLS, to = Math.min(items.size(), from + gridRows() * COLS);
+        for (int i = from; i < to; i++) {
+            RectF r = thumb(i);
+            Bitmap b = items.get(i).cover;
+            float edge = 3 * density;
+            fill.setColor(i == mid ? GREEN : 0xFF3B433C);
+            c.drawRect(r.left - edge, r.top - edge, r.right + edge, r.bottom + edge, fill);
+            c.drawBitmap(b, crop(b, RATIO), r, b.getWidth() < 100 ? pixels : smoothFull());
+        }
     }
 
     private void card(Canvas c, int i) {
         if (i < 0 || i >= items.size()) return;
         float off = i - position, away = Math.min(1f, Math.abs(off));
         float scale = 1f - .30f * away, ch = cardH() * scale, cw = cardW() * scale;
-        float cx = getWidth() / 2f + off * step(), cy = getHeight() * .44f;
+        float cx = getWidth() / 2f + off * step(), cy = cardY();
         if (cx + cw / 2 < 0 || cx - cw / 2 > getWidth()) return;
         RectF r = new RectF(cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2);
         float edge = 4 * density;
@@ -140,7 +184,7 @@ final class QuestShelf extends View {
         c.drawRect(r.left - edge, r.top, r.right + edge, r.bottom, fill);
         c.drawRect(r.left, r.top - edge, r.right, r.bottom + edge, fill);
         Item it = items.get(i);
-        c.drawBitmap(it.cover, crop(it.cover, 4f / 3f), r, it.cover.getWidth() < 100 ? pixels : smoothFull());
+        c.drawBitmap(it.cover, crop(it.cover, RATIO), r, it.cover.getWidth() < 100 ? pixels : smoothFull());
         fill.setColor(Color.argb((int) (150 * away), 11, 15, 12));
         c.drawRect(r, fill);
     }
@@ -157,10 +201,10 @@ final class QuestShelf extends View {
     /** A little overworld seeded by the quest's name, so each unplayed quest looks different. */
     private static Bitmap tileMap(String name) {
         final int W = 64, H = 48;
-        Random rnd = new Random(name.hashCode());
+        Random rnd = new Random(name.hashCode() * 0x9E3779B97F4A7C15L);   // spread out similar names
         int[][] themes = {{0xFF3E8E41, 0xFF2C6B2F, 0xFFD9B36C, 0xFF2F6FD0}, {0xFFC98B3C, 0xFF8A5523, 0xFFE8CB8A, 0xFF3AA6A0},
                 {0xFF5B6B86, 0xFF39455C, 0xFF9FB1CC, 0xFF1F2A44}, {0xFF7A4A8C, 0xFF4C2B5C, 0xFFC79AD6, 0xFFB03A48}};
-        int[] t = themes[rnd.nextInt(themes.length)];
+        int[] t = themes[Math.floorMod(name.hashCode() * 31 + name.length(), themes.length)];
         int[] p = new int[W * H];
         double a = rnd.nextDouble() * 6, b = rnd.nextDouble() * 6;
         for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
@@ -193,9 +237,9 @@ final class QuestShelf extends View {
         velocity.addMovement(e);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                scroller.forceFinished(true); downX = lastX = e.getX(); dragging = false; return true;
+                scroller.forceFinished(true); downX = lastX = e.getX(); downY = e.getY(); dragging = false; return true;
             case MotionEvent.ACTION_MOVE:
-                if (Math.abs(e.getX() - downX) > slop) dragging = true;
+                if (Math.abs(e.getX() - downX) > slop && !(hasGrid() && downY > gridTop())) dragging = true;
                 if (dragging) {
                     position = Math.max(-.3f, Math.min(items.size() - .7f, position - (e.getX() - lastX) / step()));
                     describe(); invalidate();
@@ -207,7 +251,10 @@ final class QuestShelf extends View {
                     glideTo(Math.round(position - velocity.getXVelocity() / step() * .18f));
                 } else {
                     float off = e.getX() - getWidth() / 2f;
-                    if (Math.abs(off) <= cardW() / 2) performClick();
+                    int small = thumbAt(e.getX(), e.getY());
+                    if (small >= 0) glideTo(small);
+                    else if (hasGrid() && e.getY() > gridTop()) { /* a gap in the grid */ }
+                    else if (Math.abs(off) <= cardW() / 2) performClick();
                     else glideTo(current() + (off > 0 ? 1 : -1));
                 }
                 // fall through
@@ -228,6 +275,8 @@ final class QuestShelf extends View {
         int target = scroller.isFinished() ? current() : Math.round(scroller.getFinalX() / 1000f);
         if (code == KeyEvent.KEYCODE_DPAD_LEFT && target > 0) { glideTo(target - 1); return true; }
         if (code == KeyEvent.KEYCODE_DPAD_RIGHT && target < items.size() - 1) { glideTo(target + 1); return true; }
+        if (hasGrid() && code == KeyEvent.KEYCODE_DPAD_UP && target >= COLS) { glideTo(target - COLS); return true; }
+        if (hasGrid() && code == KeyEvent.KEYCODE_DPAD_DOWN && target + COLS < items.size()) { glideTo(target + COLS); return true; }
         if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_BUTTON_A) {
             if (e.getRepeatCount() == 0) performClick();
             return true;
