@@ -16,7 +16,6 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -52,14 +51,8 @@ public final class MainActivity extends Activity {
     private TextView status;
 
     private LinearLayout content;
-    private LinearLayout deviceList;
-    private TextView folderHeader;
-    private LinearLayout folderList;
+    private QuestShelf shelf;
     private Uri folderUri;
-    private String currentDocumentId;
-    // Document ids of folders we descended into; a null entry means the tree root.
-    // ArrayList rather than ArrayDeque because null is a valid entry here.
-    private final java.util.ArrayList<String> folderHistory = new java.util.ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -98,117 +91,65 @@ public final class MainActivity extends Activity {
     }
 
     private void showLibraryScreen() {
-        ScrollView scroll = new ScrollView(this);
-        // Android 15+ (targetSdk 35) draws edge-to-edge by default, which would
-        // put the header under the notification bar. Push content below it here.
-        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
-            int top = insets.getSystemWindowInsetTop();
-            scroll.setPadding(0, top, 0, 0);
-            return insets;
-        });
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        int padding = dp(28);
-        content.setPadding(padding, padding, padding, padding);
-        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        content.setBackgroundColor(getColor(R.color.zc_background));
+        content.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
 
         TextView title = new TextView(this);
-        title.setText("ZQuest Classic Mobile");
-        title.setTextSize(30);
-        title.setTextColor(getColor(R.color.zc_cyan));
-        title.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        title.setLetterSpacing(0.08f);
+        title.setText("ZQUEST CLASSIC");
+        title.setTextSize(20);
+        title.setTextColor(getColor(R.color.shelf_green));
+        title.setTypeface(pixelFont());
         title.setGravity(Gravity.CENTER);
+        title.setPadding(dp(16), dp(18), dp(16), dp(10));
         content.addView(title, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView deviceHeader = new TextView(this);
-        deviceHeader.setText("QUESTS");
-        deviceHeader.setTextSize(16);
-        deviceHeader.setTextColor(getColor(R.color.zc_gold));
-        deviceHeader.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        deviceHeader.setLetterSpacing(0.12f);
-        LinearLayout.LayoutParams deviceHeaderParams = new LinearLayout.LayoutParams(-1, -2);
-        deviceHeaderParams.topMargin = dp(24);
-        content.addView(deviceHeader, deviceHeaderParams);
-
-        deviceList = new LinearLayout(this);
-        deviceList.setOrientation(LinearLayout.VERTICAL);
-        content.addView(deviceList, new LinearLayout.LayoutParams(-1, -2));
-
-        folderHeader = new TextView(this);
-        folderHeader.setTextSize(16);
-        folderHeader.setTextColor(getColor(R.color.zc_gold));
-        folderHeader.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        folderHeader.setLetterSpacing(0.12f);
-        folderHeader.setVisibility(View.GONE);   // folder pane removed from the simplified library
-        LinearLayout.LayoutParams folderHeaderParams = new LinearLayout.LayoutParams(-1, -2);
-        folderHeaderParams.topMargin = dp(24);
-        content.addView(folderHeader, folderHeaderParams);
-
-        folderList = new LinearLayout(this);
-        folderList.setOrientation(LinearLayout.VERTICAL);
-        folderList.setVisibility(View.GONE);   // folder pane removed
-        content.addView(folderList, new LinearLayout.LayoutParams(-1, -2));
+        shelf = new QuestShelf(this, pixelFont(), this::playQuest);
+        content.addView(shelf, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         // "Import file" is intentionally not shown; the field stays assigned so the
         // external open-with import path (importQuest) can keep toggling it safely.
         chooseButton = new Button(this);
-        chooseButton.setText("Import file");
-
-        // ZC's own title screen is where save slots, save names and per-quest saves
-        // live; the library otherwise boots straight into one pinned quest. A marker
-        // file of "-" tells the engine not to pin a quest, so it shows the title.
-        Button titleButton = new Button(this);
-        titleButton.setText("Title screen");
-        styleZcButton(titleButton);
-        titleButton.setOnClickListener(view -> {
-            importer.execute(() -> {
-                try {
-                    copyResourcesIfNeeded();
-                    File marker = new File(getFilesDir(), "selected-quest.txt");
-                    try (FileOutputStream output = new FileOutputStream(marker)) {
-                        output.write("-\n".getBytes(StandardCharsets.UTF_8));
-                    }
-                    runOnUiThread(() -> startActivity(new Intent(this, PlayerActivity.class)));
-                } catch (Exception e) {
-                    runOnUiThread(() -> Toast.makeText(this, "Could not open title screen: " + e.getMessage(), Toast.LENGTH_LONG).show());
-                }
-            });
-        });
-
-        // The library's three primary actions in one even row: load a save state,
-        // ZQuest's title/save-slot screen, or the remaining library tools.
-        Button loadGameButton = new Button(this);
-        loadGameButton.setText("Load game");
-        styleZcButton(loadGameButton);
-        loadGameButton.setOnClickListener(view -> showLoadGame());
-
-        Button optionsButton = new Button(this);
-        optionsButton.setText("Options");
-        styleZcButton(optionsButton);
-        optionsButton.setOnClickListener(view -> showLibraryOptions());
-
-        addButtonRow(loadGameButton, titleButton, optionsButton);
 
         progress = new ProgressBar(this);
         progress.setVisibility(View.GONE);
         LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(-2, -2);
-        progressParams.topMargin = dp(12);
+        progressParams.gravity = Gravity.CENTER_HORIZONTAL;
         content.addView(progress, progressParams);
 
-        status = new TextView(this);
+        // Imports and exports report here. It takes no room until there is something to say.
+        status = new TextView(this) {
+            @Override public void setText(CharSequence text, BufferType type) {
+                super.setText(text, type);
+                setVisibility(android.text.TextUtils.isEmpty(text) ? View.GONE : View.VISIBLE);
+            }
+        };
+        status.setText("");
         status.setGravity(Gravity.CENTER);
-        status.setTextColor(getColor(R.color.zc_text_dim));
-        status.setTypeface(android.graphics.Typeface.MONOSPACE);
+        status.setTextColor(getColor(R.color.zc_text));
         status.setTextSize(13);
-        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
-        statusParams.topMargin = dp(12);
-        content.addView(status, statusParams);
+        status.setPadding(dp(16), dp(6), dp(16), dp(6));
+        content.addView(status, new LinearLayout.LayoutParams(-1, -2));
 
-        // Full-screen layout: the scrollable library below, and a first-run
-        // welcome overlay drawn on top until at least one quest is added.
+        // ZC's own title screen is where save slots, save names and per-quest saves
+        // live; the library otherwise boots straight into one pinned quest. A marker
+        // of "-" tells the engine not to pin a quest, so it shows the title.
+        LinearLayout actions = new LinearLayout(this);
+        actions.setPadding(dp(12), 0, dp(12), dp(12));
+        addShelfAction(actions, "ADD", this::openDocumentPicker);
+        addShelfAction(actions, "LOAD", this::showLoadGame);
+        addShelfAction(actions, "TITLE", () -> launch("-", "Could not open title screen: "));
+        addShelfAction(actions, "MORE", this::showLibraryOptions);
+        content.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+
+        // The first-run welcome is drawn on top until at least one quest is added.
         FrameLayout root = new FrameLayout(this);
-        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(content, new FrameLayout.LayoutParams(-1, -1));
         welcomeOverlay = buildWelcome();
         root.addView(welcomeOverlay, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
@@ -218,10 +159,56 @@ public final class MainActivity extends Activity {
         importNewQuestsFromSavedFolder();
     }
 
+    private android.graphics.Typeface pixelFont() {
+        return android.os.Build.VERSION.SDK_INT >= 26 ? getResources().getFont(R.font.press_start)
+                : android.graphics.Typeface.MONOSPACE;
+    }
+
+    private void addShelfAction(LinearLayout row, String label, Runnable action) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setTextSize(11);
+        button.setSingleLine(true);
+        button.setTypeface(pixelFont());
+        button.setTextColor(getColor(R.color.shelf_cream));
+        button.setBackgroundResource(R.drawable.shelf_button);
+        button.setStateListAnimator(null);
+        button.setPadding(0, 0, 0, 0);
+        button.setOnClickListener(view -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(50), 1f);
+        lp.setMargins(dp(5), 0, dp(5), 0);
+        row.addView(button, lp);
+    }
+
+    private void playQuest(File quest) { launch(quest.getAbsolutePath(), "Could not start quest: "); }
+
+    private void launch(String questLine, String failure) {
+        importer.execute(() -> {
+            try {
+                copyResourcesIfNeeded();
+                try (FileOutputStream output = new FileOutputStream(new File(getFilesDir(), "selected-quest.txt"))) {
+                    output.write((questLine + "\n").getBytes(StandardCharsets.UTF_8));
+                }
+                runOnUiThread(() -> startActivity(new Intent(this, PlayerActivity.class)));
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, failure + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private String lastPlayed() {
+        try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.FileReader(new File(getFilesDir(), "selected-quest.txt")))) {
+            return in.readLine();
+        } catch (java.io.IOException none) {
+            return null;
+        }
+    }
+
     private void refreshLibrary() {
         if (content == null) return;
 
-        deviceList.removeAllViews();
+        List<QuestShelf.Item> shelfItems = new ArrayList<>();
+        File covers = new File(getFilesDir(), "covers");
 
         // Quests already copied into app storage. A directly imported .qst sits
         // in quests/ as a file; an imported .zip is extracted into a directory
@@ -245,19 +232,16 @@ public final class MainActivity extends Activity {
             }
             java.util.Collections.sort(rows, java.util.Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
             for (File qstFile : rows) {
-                String subtitle = qstFile.getParentFile() != null && !qstFile.getParentFile().equals(questsDir)
-                        ? qstFile.getParentFile().getName()
-                        : "Imported file";
-                addQuestRow(deviceList, stripQstSuffix(qstFile.getName()), subtitle, qstFile);
+                String name = stripQstSuffix(qstFile.getName());
+                shelfItems.add(new QuestShelf.Item(name, qstFile, new File(covers, name + ".png")));
             }
         }
 
         // First-run / empty library: show the full-screen welcome so adding quests
         // is the obvious first step. Once quests exist, hide it.
-        if (deviceList.getChildCount() == 0) showWelcome(); else hideWelcome();
+        shelf.setItems(shelfItems, lastPlayed());
+        if (shelfItems.isEmpty()) showWelcome(); else { hideWelcome(); shelf.requestFocus(); }
 
-        // (The old "browse a quest folder" pane was removed; the library now shows
-        // only the imported quests under QUESTS, plus the action buttons.)
     }
 
     private void showWelcome() { if (welcomeOverlay != null) welcomeOverlay.setVisibility(View.VISIBLE); }
@@ -348,15 +332,6 @@ public final class MainActivity extends Activity {
         return name.replaceFirst("(?i)\\.qst$", "");
     }
 
-    private String folderDisplayName() {
-        String id = folderUri == null ? null : DocumentsContract.getTreeDocumentId(folderUri);
-        if (id != null) {
-            String tail = id.contains("/") ? id.substring(id.lastIndexOf('/') + 1) : id;
-            if (!tail.isEmpty()) return tail;
-        }
-        return "your quest folder";
-    }
-
     private File findFirstQst(File dir) {
         File[] files = dir.listFiles();
         if (files == null) return null;
@@ -373,48 +348,6 @@ public final class MainActivity extends Activity {
             }
         }
         return null;
-    }
-
-    private void addQuestRow(LinearLayout parent, String title, String subtitle, final File questFile) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(dp(12), dp(12), dp(12), dp(12));
-        row.setBackgroundResource(R.drawable.zc_row);
-        row.setOnClickListener(view -> {
-            importer.execute(() -> {
-                try {
-                    copyResourcesIfNeeded();
-                    File marker = new File(getFilesDir(), "selected-quest.txt");
-                    try (FileOutputStream output = new FileOutputStream(marker)) {
-                        output.write(questFile.getAbsolutePath().getBytes(StandardCharsets.UTF_8));
-                        output.write('\n');
-                    }
-                    runOnUiThread(() -> {
-                        startActivity(new Intent(this, PlayerActivity.class));
-                    });
-                } catch (Exception e) {
-                    runOnUiThread(() -> {
-                        Toast.makeText(this, "Could not start quest: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    });
-                }
-            });
-        });
-
-        TextView titleView = new TextView(this);
-        titleView.setText(title);
-        titleView.setTextSize(16);
-        titleView.setTextColor(getColor(R.color.zc_text));
-        row.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
-
-        TextView subtitleView = new TextView(this);
-        subtitleView.setText(subtitle);
-        subtitleView.setTextSize(12);
-        subtitleView.setTextColor(getColor(R.color.zc_text_dim));
-        row.addView(subtitleView, new LinearLayout.LayoutParams(-1, -2));
-
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
-        rowParams.bottomMargin = dp(6);
-        parent.addView(row, rowParams);
     }
 
     private void openFolderPicker() {
@@ -1052,138 +985,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void listFolderContents() {
-        if (folderUri == null) return;
-
-        // currentDocumentId is null at the tree root and holds the document id of
-        // the subdirectory being viewed otherwise.
-        String listId = currentDocumentId != null ? currentDocumentId : DocumentsContract.getTreeDocumentId(folderUri);
-        try {
-            Uri treeUri = folderUri;
-            Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, listId);
-
-            Cursor cursor = getContentResolver().query(childrenUri,
-                    new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                            DocumentsContract.Document.COLUMN_MIME_TYPE},
-                    null, null, null);
-
-            if (cursor == null) {
-                folderList.addView(createMessageRow("Could not load folder contents."));
-                return;
-            }
-
-            List<FolderItem> items = new ArrayList<>();
-            try {
-                while (cursor.moveToNext()) {
-                    String docId = cursor.getString(0);
-                    String name = cursor.getString(1);
-                    String mime = cursor.getString(2);
-                    if (docId == null || name == null) continue;
-
-                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                        items.add(new FolderItem(true, name, docId));
-                    } else if (name.toLowerCase(Locale.ROOT).endsWith(".qst")
-                            || name.toLowerCase(Locale.ROOT).endsWith(".zip")) {
-                        items.add(new FolderItem(false, name, docId));
-                    }
-                }
-            } finally {
-                cursor.close();
-            }
-
-            // Directories first, then files, each alphabetically case-insensitively.
-            Collections.sort(items, (a, b) -> {
-                if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
-                return a.name.compareToIgnoreCase(b.name);
-            });
-
-            if (currentDocumentId != null) addNavigationRow(folderList, ".. (up)");
-
-            for (FolderItem item : items) {
-                if (item.isDir) {
-                    addFolderRow(folderList, item.name, true, item.docId);
-                } else {
-                    addFolderRow(folderList, item.name, false,
-                            DocumentsContract.buildDocumentUriUsingTree(treeUri, item.docId));
-                }
-            }
-
-            if (items.isEmpty()) {
-                folderList.addView(createMessageRow(
-                        currentDocumentId == null
-                                ? "No .qst or .zip files in this folder yet."
-                                : "Nothing to import here."));
-            }
-        } catch (Exception e) {
-            // Most likely the persisted permission was revoked. Ask for the
-            // folder again rather than leaving a screen that can never load.
-            folderList.removeAllViews();
-            folderHeader.setText("Choose a quest folder");
-            folderUri = null;
-            currentDocumentId = null;
-            folderHistory.clear();
-            getSharedPreferences("zquestclassic", MODE_PRIVATE).edit().remove("folder-uri").apply();
-        }
-    }
-
-    private void addNavigationRow(LinearLayout parent, String title) {
-        TextView row = new TextView(this);
-        row.setText(title);
-        row.setTextSize(16);
-        row.setTextColor(getColor(R.color.zc_cyan));
-        row.setPadding(dp(12), dp(12), dp(12), dp(12));
-        row.setOnClickListener(view -> navigateUp());
-        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
-    }
-
-    private void addFolderRow(LinearLayout parent, String title, boolean isDir, Object target) {
-        TextView row = new TextView(this);
-        row.setText(title);
-        row.setTextSize(16);
-        row.setTextColor(getColor(R.color.zc_text));
-        row.setPadding(dp(12), dp(12), dp(12), dp(12));
-        row.setBackgroundResource(R.drawable.zc_row);
-
-        if (isDir) {
-            final String docId = (String) target;
-            row.setOnClickListener(view -> {
-                folderHistory.add(currentDocumentId);
-                currentDocumentId = docId;
-                refreshLibrary();
-            });
-        } else {
-            row.setOnClickListener(view -> importQuest((Uri) target));
-        }
-
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
-        rowParams.bottomMargin = dp(6);
-        parent.addView(row, rowParams);
-    }
-
-    // Document ids look like "primary:Download/quests", so the parent of a nested
-    // directory is its id with the last path segment removed.
-    private void navigateUp() {
-        if (currentDocumentId == null) return;
-        if (!folderHistory.isEmpty()) {
-            currentDocumentId = folderHistory.remove(folderHistory.size() - 1);
-        } else if (currentDocumentId.contains("/")) {
-            currentDocumentId = currentDocumentId.substring(0, currentDocumentId.lastIndexOf('/'));
-        } else {
-            currentDocumentId = null;
-        }
-        refreshLibrary();
-    }
-
-    private TextView createMessageRow(String message) {
-        TextView view = new TextView(this);
-        view.setText(message);
-        view.setTextColor(getColor(R.color.zc_text_dim));
-        view.setPadding(dp(12), dp(12), dp(12), dp(12));
-        view.setAlpha(0.7f);
-        return view;
-    }
-
     private void openDocumentPicker() {
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         picker.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1235,7 +1036,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     progress.setVisibility(View.GONE);
                     chooseButton.setEnabled(true);
-                    status.setText("Starting " + selectedQuest.getName());
+                    status.setText("");
                     startActivity(new Intent(this, PlayerActivity.class));
                 });
             } catch (Exception error) {
@@ -1445,23 +1246,6 @@ public final class MainActivity extends Activity {
     }
 
     // Adds two or more buttons side-by-side on one even row of the library grid.
-    private void addButtonRow(Button... buttons) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        // Fixed row height; children match it so every button is exactly the same
-        // size regardless of its label length — no one sinks or loses a border.
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, dp(56));
-        rowParams.topMargin = dp(10);
-        content.addView(row, rowParams);
-        for (int i = 0; i < buttons.length; i++) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1f);
-            if (i > 0) lp.leftMargin = dp(8);
-            row.addView(buttons[i], lp);
-        }
-    }
-
-    // ZQuest's dialog buttons: flat panel, hard cyan border, cyan label.
     private void styleZcButton(Button button) {
         button.setBackgroundResource(R.drawable.zc_button);
         button.setTextColor(getColor(R.color.zc_cyan));
@@ -1482,15 +1266,4 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    private static class FolderItem {
-        final boolean isDir;
-        final String name;
-        final String docId;
-
-        FolderItem(boolean isDir, String name, String docId) {
-            this.isDir = isDir;
-            this.name = name;
-            this.docId = docId;
-        }
-    }
 }

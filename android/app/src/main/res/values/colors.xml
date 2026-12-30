@@ -9,4 +9,8 @@
     <color name="zc_cyan">#109ABD</color>
     <color name="zc_green">#19C68C</color>
     <color name="zc_gold">#E19C0D</color>
+    <color name="shelf_green">#8FE04B</color>
+    <color name="shelf_cream">#FFF3D6</color>
+    <color name="shelf_panel">#161D17</color>
+    <color name="shelf_edge">#3B433C</color>
 </resources>

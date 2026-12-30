@@ -656,6 +656,7 @@ public final class PlayerActivity extends AllegroActivity {
     // has to unwind and shut Allegro down before the Activity may be destroyed.
     private void returnToLibrary() {
         if (returningToLibrary) return;
+        saveCover();
         returningToLibrary = true;
         releaseStick();
         nativeSetGameMouse(0, 0, false);
@@ -2599,6 +2600,22 @@ public final class PlayerActivity extends AllegroActivity {
     public void onResume() {
         super.onResume();
         enterFullscreen();
+        coverTimer.removeCallbacks(coverTick);
+        coverTimer.postDelayed(coverTick, 8000);
+    }
+
+    private final Handler coverTimer = new Handler(Looper.getMainLooper());
+    private final Runnable coverTick = new Runnable() {
+        @Override public void run() {
+            saveCover();
+            coverTimer.postDelayed(this, 15000);
+        }
+    };
+
+    private void saveCover() {
+        String key = questKey();
+        if (menuOpen() || returningToLibrary || "default".equals(key)) return;
+        CoverSaver.save(getWindow().getDecorView(), new java.io.File(new java.io.File(getFilesDir(), "covers"), key + ".png"));
     }
 
     /** Hides the status + gesture bars so the game area is the whole screen. */
@@ -2615,6 +2632,7 @@ public final class PlayerActivity extends AllegroActivity {
 
     @Override
     public void onPause() {
+        coverTimer.removeCallbacks(coverTick);
         releaseStick();
         // A dialog spins on gui_mouse_b(); a button left down would hang it.
         nativeSetGameMouse(0, 0, false);

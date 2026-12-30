@@ -1,0 +1,237 @@
+package org.zquestclassic.android;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.widget.OverScroller;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+/**
+ * The library as a shelf of game covers. A cover is the last thing the player saw in
+ * that quest (PlayerActivity saves it); quests never played get a generated tile map.
+ * Swipe or use a D-pad to move, tap the middle cover or press A to play.
+ */
+final class QuestShelf extends View {
+    interface OnPlay { void play(File quest); }
+
+    static final class Item {
+        final String title; final File file; final boolean played; final Bitmap cover;
+        Item(String title, File file, File coverFile) {
+            this.title = title; this.file = file;
+            Bitmap b = coverFile.isFile() ? BitmapFactory.decodeFile(coverFile.getPath()) : null;
+            played = b != null;
+            cover = b != null ? b : tileMap(title);
+        }
+    }
+
+    private static final int INK = 0xFF0B0F0C, CREAM = 0xFFFFF3D6, GREEN = 0xFF8FE04B, GOLD = 0xFFFFB52E;
+
+    private final List<Item> items = new ArrayList<>();
+    private final Paint pixels = new Paint();
+    private final Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint text = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final OverScroller scroller;
+    private final int slop;
+    private final OnPlay onPlay;
+    private final float density;
+    private VelocityTracker velocity;
+    private float position, downX, lastX;                     // position is in cards, not pixels
+    private boolean dragging;
+    private int settled = -1;
+
+    QuestShelf(Context context, Typeface font, OnPlay onPlay) {
+        super(context);
+        this.onPlay = onPlay;
+        density = getResources().getDisplayMetrics().density;
+        scroller = new OverScroller(context);
+        slop = ViewConfiguration.get(context).getScaledTouchSlop();
+        text.setTypeface(font);
+        text.setTextAlign(Paint.Align.CENTER);
+        setFocusable(true);
+        setFocusableInTouchMode(true);
+        pixels.setFilterBitmap(false);                        // on by default since Android 12; keep hard pixels
+        setDefaultFocusHighlight();
+    }
+
+    private void setDefaultFocusHighlight() {
+        if (android.os.Build.VERSION.SDK_INT >= 26) setDefaultFocusHighlightEnabled(false);
+    }
+
+    void setItems(List<Item> next, String select) {
+        items.clear();
+        items.addAll(next);
+        position = 0;
+        for (int i = 0; i < items.size(); i++) if (items.get(i).file.getPath().equals(select)) position = i;
+        settled = -1;
+        describe();
+        invalidate();
+    }
+
+    private int current() { return Math.max(0, Math.min(items.size() - 1, Math.round(position))); }
+
+    private void describe() {
+        if (items.isEmpty() || settled == current()) return;
+        settled = current();
+        setContentDescription(items.get(settled).title + ", quest " + (settled + 1) + " of " + items.size() + ". Double tap to play.");
+    }
+
+    private float cardH() { return Math.min(getHeight() * 0.62f, getWidth() * 0.72f * 0.75f); }
+    private float cardW() { return cardH() * 4f / 3f; }
+    private float step() { return cardW() * 0.86f; }
+
+    @Override protected void onDraw(Canvas c) {
+        int w = getWidth(), h = getHeight();
+        c.drawColor(INK);
+        if (items.isEmpty()) return;
+        Item now = items.get(current());
+
+        // Backdrop: the selected cover, enlarged and faded into the page.
+        Rect src = crop(now.cover, w / (float) h);
+        smooth.setAlpha(95);
+        c.drawBitmap(now.cover, src, new RectF(0, 0, w, h), smooth);
+        fill.setShader(new LinearGradient(0, 0, 0, h, new int[]{0xE60B0F0C, 0x660B0F0C, 0xFF0B0F0C}, new float[]{0, .45f, 1}, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, fill);
+        fill.setShader(null);
+
+        int mid = current();
+        for (int d = 3; d >= 1; d--) { card(c, mid - d); card(c, mid + d); }
+        card(c, mid);
+
+        float base = h * 0.44f + cardH() / 2f;
+        text.setColor(CREAM);
+        text.setTextSize(Math.min(22 * density, w / 20f));
+        String title = TextUtils.ellipsize(now.title.toUpperCase(java.util.Locale.ROOT), text, w * .92f, TextUtils.TruncateAt.END).toString();
+        c.drawText(title, w / 2f, base + (h - base) * .48f, text);
+        text.setTextSize(Math.min(11 * density, w / 34f));
+        text.setColor(GOLD);
+        c.drawText(now.played ? "PRESS TO CONTINUE" : "NEW QUEST", w / 2f, base + (h - base) * .80f, text);
+    }
+
+    private void card(Canvas c, int i) {
+        if (i < 0 || i >= items.size()) return;
+        float off = i - position, away = Math.min(1f, Math.abs(off));
+        float scale = 1f - .30f * away, ch = cardH() * scale, cw = cardW() * scale;
+        float cx = getWidth() / 2f + off * step(), cy = getHeight() * .44f;
+        if (cx + cw / 2 < 0 || cx - cw / 2 > getWidth()) return;
+        RectF r = new RectF(cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2);
+        float edge = 4 * density;
+        fill.setColor(away < .5f ? GREEN : 0xFF3B433C);
+        // Stepped corners, the way a sprite would draw a rounded box.
+        c.drawRect(r.left - edge, r.top, r.right + edge, r.bottom, fill);
+        c.drawRect(r.left, r.top - edge, r.right, r.bottom + edge, fill);
+        Item it = items.get(i);
+        c.drawBitmap(it.cover, crop(it.cover, 4f / 3f), r, it.cover.getWidth() < 100 ? pixels : smoothFull());
+        fill.setColor(Color.argb((int) (150 * away), 11, 15, 12));
+        c.drawRect(r, fill);
+    }
+
+    private Paint smoothFull() { smooth.setAlpha(255); return smooth; }
+
+    private static Rect crop(Bitmap b, float ratio) {
+        int w = b.getWidth(), h = b.getHeight();
+        if (w > h * ratio) { int n = Math.round(h * ratio); return new Rect((w - n) / 2, 0, (w + n) / 2, h); }
+        int n = Math.round(w / ratio);
+        return new Rect(0, (h - n) / 2, w, (h + n) / 2);
+    }
+
+    /** A little overworld seeded by the quest's name, so each unplayed quest looks different. */
+    private static Bitmap tileMap(String name) {
+        final int W = 64, H = 48;
+        Random rnd = new Random(name.hashCode());
+        int[][] themes = {{0xFF3E8E41, 0xFF2C6B2F, 0xFFD9B36C, 0xFF2F6FD0}, {0xFFC98B3C, 0xFF8A5523, 0xFFE8CB8A, 0xFF3AA6A0},
+                {0xFF5B6B86, 0xFF39455C, 0xFF9FB1CC, 0xFF1F2A44}, {0xFF7A4A8C, 0xFF4C2B5C, 0xFFC79AD6, 0xFFB03A48}};
+        int[] t = themes[rnd.nextInt(themes.length)];
+        int[] p = new int[W * H];
+        double a = rnd.nextDouble() * 6, b = rnd.nextDouble() * 6;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+            int tx = x / 4, ty = y / 4;
+            double v = Math.sin(tx * .55 + a) + Math.cos(ty * .7 + b) + Math.sin((tx + ty) * .35 + a);
+            int color = v > 1.1 ? t[1] : v < -1.2 ? t[3] : Math.abs(v) < .28 ? t[2] : t[0];
+            if (v > 1.1 && (x % 4 == 0 || y % 4 == 3)) color = shade(color);
+            else if (((x * 7 + y * 13) % 23) == 0) color = shade(color);
+            p[y * W + x] = color;
+        }
+        return Bitmap.createBitmap(p, W, H, Bitmap.Config.ARGB_8888);
+    }
+
+    private static int shade(int c) { return Color.rgb(Color.red(c) * 3 / 4, Color.green(c) * 3 / 4, Color.blue(c) * 3 / 4); }
+
+    private void glideTo(int i) {
+        i = Math.max(0, Math.min(items.size() - 1, i));
+        int from = Math.round(position * 1000);
+        scroller.startScroll(from, 0, i * 1000 - from, 0, 260);
+        postInvalidateOnAnimation();
+    }
+
+    @Override public void computeScroll() {
+        if (scroller.computeScrollOffset()) { position = scroller.getCurrX() / 1000f; describe(); postInvalidateOnAnimation(); }
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        if (items.isEmpty()) return false;
+        if (velocity == null) velocity = VelocityTracker.obtain();
+        velocity.addMovement(e);
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                scroller.forceFinished(true); downX = lastX = e.getX(); dragging = false; return true;
+            case MotionEvent.ACTION_MOVE:
+                if (Math.abs(e.getX() - downX) > slop) dragging = true;
+                if (dragging) {
+                    position = Math.max(-.3f, Math.min(items.size() - .7f, position - (e.getX() - lastX) / step()));
+                    describe(); invalidate();
+                }
+                lastX = e.getX(); return true;
+            case MotionEvent.ACTION_UP:
+                if (dragging) {
+                    velocity.computeCurrentVelocity(1000);
+                    glideTo(Math.round(position - velocity.getXVelocity() / step() * .18f));
+                } else {
+                    float off = e.getX() - getWidth() / 2f;
+                    if (Math.abs(off) <= cardW() / 2) performClick();
+                    else glideTo(current() + (off > 0 ? 1 : -1));
+                }
+                // fall through
+            case MotionEvent.ACTION_CANCEL:
+                if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) glideTo(current());
+                velocity.recycle(); velocity = null; return true;
+            default: return true;
+        }
+    }
+
+    @Override public boolean performClick() {
+        super.performClick();
+        if (!items.isEmpty()) onPlay.play(items.get(current()).file);
+        return true;
+    }
+
+    @Override public boolean onKeyDown(int code, KeyEvent e) {
+        int target = scroller.isFinished() ? current() : Math.round(scroller.getFinalX() / 1000f);
+        if (code == KeyEvent.KEYCODE_DPAD_LEFT && target > 0) { glideTo(target - 1); return true; }
+        if (code == KeyEvent.KEYCODE_DPAD_RIGHT && target < items.size() - 1) { glideTo(target + 1); return true; }
+        if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_BUTTON_A) {
+            if (e.getRepeatCount() == 0) performClick();
+            return true;
+        }
+        return super.onKeyDown(code, e);
+    }
+}
