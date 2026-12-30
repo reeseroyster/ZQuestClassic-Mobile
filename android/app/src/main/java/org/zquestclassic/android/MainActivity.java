@@ -17,9 +17,9 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import org.liballeg.android.PlayerActivity;
+import org.liballeg.android.Theme8;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -93,7 +93,7 @@ public final class MainActivity extends Activity {
     private void showLibraryScreen() {
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setBackgroundColor(getColor(R.color.zc_background));
+        content.setBackgroundColor(Theme8.INK);
         content.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
@@ -104,12 +104,12 @@ public final class MainActivity extends Activity {
         title.setText("ZQUEST CLASSIC");
         title.setTextSize(20);
         title.setTextColor(getColor(R.color.shelf_green));
-        title.setTypeface(pixelFont());
+        title.setTypeface(Theme8.font(this));
         title.setGravity(Gravity.CENTER);
         title.setPadding(dp(16), dp(18), dp(16), dp(10));
         content.addView(title, new LinearLayout.LayoutParams(-1, -2));
 
-        shelf = new QuestShelf(this, pixelFont(), this::playQuest);
+        shelf = new QuestShelf(this, Theme8.font(this), this::playQuest, this::confirmRemove);
         content.addView(shelf, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         // "Import file" is intentionally not shown; the field stays assigned so the
@@ -131,8 +131,7 @@ public final class MainActivity extends Activity {
         };
         status.setText("");
         status.setGravity(Gravity.CENTER);
-        status.setTextColor(getColor(R.color.zc_text));
-        status.setTextSize(13);
+        Theme8.text(status, 10, Theme8.GOLD);
         status.setPadding(dp(16), dp(6), dp(16), dp(6));
         content.addView(status, new LinearLayout.LayoutParams(-1, -2));
 
@@ -159,17 +158,12 @@ public final class MainActivity extends Activity {
         importNewQuestsFromSavedFolder();
     }
 
-    private android.graphics.Typeface pixelFont() {
-        return android.os.Build.VERSION.SDK_INT >= 26 ? getResources().getFont(R.font.press_start)
-                : android.graphics.Typeface.MONOSPACE;
-    }
-
     private void addShelfAction(LinearLayout row, String label, Runnable action) {
         Button button = new Button(this);
         button.setText(label);
         button.setTextSize(11);
         button.setSingleLine(true);
-        button.setTypeface(pixelFont());
+        button.setTypeface(Theme8.font(this));
         button.setTextColor(getColor(R.color.shelf_cream));
         button.setBackgroundResource(R.drawable.shelf_button);
         button.setStateListAnimator(null);
@@ -180,20 +174,79 @@ public final class MainActivity extends Activity {
         row.addView(button, lp);
     }
 
+    /** Removes a quest and its music from the app. Saves stay, so adding it again picks up where it was. */
+    private void confirmRemove(QuestShelf.Item item) {
+        Theme8.show(new AlertDialog.Builder(this).setTitle("Remove " + item.title + "?")
+            .setMessage("Your saves stay on this phone. You can add the quest again later.")
+            .setNegativeButton("Keep", null)
+            .setPositiveButton("Remove", (d, w) -> removeQuest(item)));
+    }
+
+    private void removeQuest(QuestShelf.Item item) {
+        File quests = new File(getFilesDir(), "quests"), top = item.file;
+        while (top.getParentFile() != null && !top.getParentFile().equals(quests)) top = top.getParentFile();
+        if (top.getParentFile() == null) return;              // not inside our library: leave it alone
+        if (countQuests(top) > 1) top = item.file;            // the folder holds other quests too
+        java.util.Set<String> removed = removedQuests();
+        removed.add(item.title.toLowerCase(Locale.ROOT));
+        removed.add(stripQstSuffix(top.getName()).toLowerCase(Locale.ROOT));
+        setRemovedQuests(removed);
+        deleteTree(top);
+        new File(new File(getFilesDir(), "covers"), item.title + ".png").delete();
+        refreshLibrary();
+    }
+
+    private static int countQuests(File f) {
+        File[] kids = f.listFiles();
+        if (kids == null) return f.getName().toLowerCase(Locale.ROOT).endsWith(".qst") ? 1 : 0;
+        int n = 0;
+        for (File k : kids) n += countQuests(k);
+        return n;
+    }
+
+    private static void deleteTree(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteTree(k);
+        f.delete();
+    }
+
+    /** Quests the player removed; the folder sync must not bring them back by itself. */
+    private java.util.Set<String> removedQuests() {
+        return new java.util.HashSet<>(getSharedPreferences("zquestclassic", MODE_PRIVATE).getStringSet("removed-quests", new java.util.HashSet<>()));
+    }
+
+    private void setRemovedQuests(java.util.Set<String> names) {
+        getSharedPreferences("zquestclassic", MODE_PRIVATE).edit().putStringSet("removed-quests", names).apply();
+    }
+
     private void playQuest(File quest) { launch(quest.getAbsolutePath(), "Could not start quest: "); }
 
+    private boolean launching;
+
     private void launch(String questLine, String failure) {
+        if (launching) return;
+        launching = true;
+        if (!resourceMarker().isFile()) {           // first game only: unpacks about 150 MB
+            progress.setVisibility(View.VISIBLE);
+            status.setText("Getting ready. This happens once.");
+        }
         importer.execute(() -> {
             try {
                 copyResourcesIfNeeded();
                 try (FileOutputStream output = new FileOutputStream(new File(getFilesDir(), "selected-quest.txt"))) {
                     output.write((questLine + "\n").getBytes(StandardCharsets.UTF_8));
                 }
-                runOnUiThread(() -> startActivity(new Intent(this, PlayerActivity.class)));
+                runOnUiThread(() -> { launchDone(); startActivity(new Intent(this, PlayerActivity.class)); });
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, failure + e.getMessage(), Toast.LENGTH_LONG).show());
+                runOnUiThread(() -> { launchDone(); Theme8.toast(this, failure + e.getMessage(), true); });
             }
         });
+    }
+
+    private void launchDone() {
+        launching = false;
+        progress.setVisibility(View.GONE);
+        status.setText("");
     }
 
     private String lastPlayed() {
@@ -248,72 +301,58 @@ public final class MainActivity extends Activity {
     private void showWelcome() { if (welcomeOverlay != null) welcomeOverlay.setVisibility(View.VISIBLE); }
     private void hideWelcome() { if (welcomeOverlay != null) welcomeOverlay.setVisibility(View.GONE); }
 
-    /** Full-screen first-run panel: explains adding quests, hero action = Select folder. */
+    /** First run: says what the app needs and how to add it. Scrolls on short screens. */
     private View buildWelcome() {
         LinearLayout w = new LinearLayout(this);
         w.setOrientation(LinearLayout.VERTICAL);
         w.setGravity(Gravity.CENTER);
-        w.setBackgroundColor(getColor(R.color.zc_background));
-        int pad = dp(28);
-        w.setPadding(pad, pad, pad, pad);
+        w.setPadding(dp(24), dp(20), dp(24), dp(20));
 
-        TextView app = new TextView(this);
-        app.setText("ZQuest Classic Mobile");
-        app.setTextSize(16);
-        app.setGravity(Gravity.CENTER);
-        app.setTextColor(getColor(R.color.zc_gold));
-        app.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        app.setLetterSpacing(0.1f);
-        w.addView(app, new LinearLayout.LayoutParams(-1, -2));
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        logo.setImageResource(R.mipmap.ic_launcher);
+        w.addView(logo, new LinearLayout.LayoutParams(dp(84), dp(84)));
+        welcomeText(w, "ZQUEST CLASSIC", 20, Theme8.GREEN, 14);
+        welcomeText(w, "Add a quest to start playing.", 12, Theme8.CREAM, 16);
+        welcomeText(w, "Quests are .qst or .zip files. You can find free ones at purezc.net.", 9, Theme8.DIM, 12);
 
-        TextView heading = new TextView(this);
-        heading.setText("Welcome!\nLet's add your quests so you can play.");
-        heading.setTextSize(24);
-        heading.setGravity(Gravity.CENTER);
-        heading.setTextColor(getColor(R.color.zc_cyan));
-        heading.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams headingP = new LinearLayout.LayoutParams(-1, -2);
-        headingP.topMargin = dp(24);
-        w.addView(heading, headingP);
+        LinearLayout first = new LinearLayout(this), second = new LinearLayout(this);
+        addShelfAction(first, "ADD QUESTS", this::openDocumentPicker);
+        addShelfAction(second, "USE A FOLDER", this::openFolderPicker);
+        int width = Math.min(dp(340), getResources().getDisplayMetrics().widthPixels - dp(48));
+        LinearLayout.LayoutParams firstP = new LinearLayout.LayoutParams(width, -2);
+        firstP.topMargin = dp(22);
+        w.addView(first, firstP);
+        LinearLayout.LayoutParams secondP = new LinearLayout.LayoutParams(width, -2);
+        secondP.topMargin = dp(10);
+        w.addView(second, secondP);
 
-        TextView sub = new TextView(this);
-        sub.setText("Quest files are .qst (or a .zip containing one).\nPick the folder where you keep them and they'll be added to your library.");
-        sub.setTextSize(15);
-        sub.setGravity(Gravity.CENTER);
-        sub.setTextColor(getColor(R.color.zc_text));
-        sub.setTypeface(android.graphics.Typeface.MONOSPACE);
-        LinearLayout.LayoutParams subP = new LinearLayout.LayoutParams(-1, -2);
-        subP.topMargin = dp(16);
-        w.addView(sub, subP);
-
-        Button folderBtn = new Button(this);
-        folderBtn.setText("Select folder");
-        styleZcButton(folderBtn);
-        folderBtn.setOnClickListener(view -> openFolderPicker());
-        LinearLayout.LayoutParams folderP = new LinearLayout.LayoutParams(-1, -2);
-        folderP.topMargin = dp(28);
-        w.addView(folderBtn, folderP);
-
-        Button singleBtn = new Button(this);
-        singleBtn.setText("Pick quests from a folder…");
-        styleZcButton(singleBtn);
-        singleBtn.setOnClickListener(view -> openDocumentPicker());
-        LinearLayout.LayoutParams singleP = new LinearLayout.LayoutParams(-1, -2);
-        singleP.topMargin = dp(10);
-        w.addView(singleBtn, singleP);
-
-        TextView later = new TextView(this);
-        later.setText("I'll add my quests later");
-        later.setTextSize(14);
-        later.setGravity(Gravity.CENTER);
-        later.setTextColor(getColor(R.color.zc_text_dim));
-        later.setPadding(dp(12), dp(12), dp(12), dp(12));
+        TextView later = welcomeText(w, "LATER", 10, Theme8.DIM, 8);
+        later.setPadding(dp(20), dp(16), dp(20), dp(16));
+        later.setFocusable(true);
         later.setOnClickListener(view -> hideWelcome());
-        LinearLayout.LayoutParams laterP = new LinearLayout.LayoutParams(-1, -2);
-        laterP.topMargin = dp(20);
-        w.addView(later, laterP);
 
-        return w;
+        android.widget.ScrollView page = new android.widget.ScrollView(this);
+        page.setBackgroundColor(Theme8.INK);
+        page.setFillViewport(true);
+        page.addView(w, new FrameLayout.LayoutParams(-1, -2));
+        page.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        return page;
+    }
+
+    private TextView welcomeText(LinearLayout parent, String text, float sp, int color, int top) {
+        TextView t = new TextView(this);
+        Theme8.text(t, sp, color);
+        t.setText(text);
+        t.setGravity(Gravity.CENTER);
+        t.setLineSpacing(0, 1.6f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.topMargin = dp(top);
+        parent.addView(t, lp);
+        return t;
     }
 
     /** Top-level entry names that ship inside the APK's resources/quests folder. */
@@ -379,16 +418,17 @@ public final class MainActivity extends Activity {
     // currently pinned).
 
     private void showLibraryOptions() {
-        String[] items = { "Add quest", "Select folder", "Export saves", "Import saves" };
-        new AlertDialog.Builder(this).setTitle("Options")
-            .setItems(items, (d, w) -> {
-                d.dismiss();
+        final QuestShelf.Item quest = shelf.selected();
+        List<String> items = new ArrayList<>(java.util.Arrays.asList("Add quest", "Select folder", "Export saves", "Import saves"));
+        if (quest != null) items.add("Remove " + quest.title);
+        Theme8.show(new AlertDialog.Builder(this).setTitle("Options")
+            .setItems(items.toArray(new String[0]), (d, w) -> {
                 if (w == 0) openDocumentPicker();
                 else if (w == 1) openFolderPicker();
                 else if (w == 2) openSaveTreePicker(REQUEST_EXPORT);
                 else if (w == 3) openSaveTreePicker(REQUEST_IMPORT);
-            })
-            .show();
+                else if (w == 4) confirmRemove(quest);
+            }));
     }
 
     private void showLoadGame() {
@@ -405,18 +445,17 @@ public final class MainActivity extends Activity {
                 keys.add(qd.getName());
                 files.add(s);
                 String slotNo = s.getName().replaceFirst("slot", "").replaceFirst("\\.sav$", "");
-                labels.add(qd.getName() + " — slot " + slotNo
+                labels.add(qd.getName() + ", slot " + slotNo
                         + " (" + fmt.format(new java.util.Date(s.lastModified())) + ")");
             }
         }
         if (labels.isEmpty()) {
-            Toast.makeText(this, "No save states yet — make one in-game (Saves › Save State).", Toast.LENGTH_LONG).show();
+            Theme8.toast(this, "No save states yet. Make one in a game: Game > Saves > Save State.", true);
             return;
         }
         String[] items = labels.toArray(new String[0]);
-        new AlertDialog.Builder(this).setTitle("Load game")
-            .setItems(items, (d, w) -> launchSaveState(keys.get(w), files.get(w)))
-            .show();
+        Theme8.show(new AlertDialog.Builder(this).setTitle("Load game")
+            .setItems(items, (d, w) -> launchSaveState(keys.get(w), files.get(w))));
     }
 
     private void launchSaveState(String questKey, File slotFile) {
@@ -429,7 +468,7 @@ public final class MainActivity extends Activity {
             // 2) Find and pin the matching quest.
             File quest = findQuestFile(questKey);
             if (quest == null) {
-                Toast.makeText(this, "Quest file for \"" + questKey + "\" not found", Toast.LENGTH_LONG).show();
+                Theme8.toast(this, "Quest file for \"" + questKey + "\" not found", true);
                 return;
             }
             File marker = new File(getFilesDir(), "selected-quest.txt");
@@ -441,7 +480,7 @@ public final class MainActivity extends Activity {
             new File(getFilesDir(), "pending-quickload.txt").createNewFile();
             startActivity(new Intent(this, PlayerActivity.class));
         } catch (Exception e) {
-            Toast.makeText(this, "Couldn't load: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Theme8.toast(this, "Couldn't load: " + e.getMessage(), true);
         }
     }
 
@@ -479,9 +518,10 @@ public final class MainActivity extends Activity {
         try (Cursor c = cr.query(q, new String[]{
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
             while (c != null && c.moveToNext()) {
-                out.add(new String[]{ c.getString(0), c.getString(1), c.getString(2) });
+                out.add(new String[]{ c.getString(0), c.getString(1), c.getString(2), c.isNull(3) ? "0" : c.getString(3) });
             }
         } catch (Exception ignored) { }
         return out;
@@ -509,18 +549,22 @@ public final class MainActivity extends Activity {
     /** Writes a local File into the tree as <name> inside <dirId>, replacing it. */
     private void putFileToTree(ContentResolver cr, Uri tree, String dirId, String name, File src) throws Exception {
         Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, dirId);
-        Uri doc = DocumentsContract.createDocument(cr, parent, "application/octet-stream", name);
+        // createDocument never replaces: a second backup used to become "name (1)", which
+        // import then ignored in favor of the old one.
+        Uri doc = null;
+        for (String[] c : treeChildren(cr, tree, dirId))
+            if (name.equals(c[1])) doc = DocumentsContract.buildDocumentUriUsingTree(tree, c[0]);
         if (doc == null) doc = DocumentsContract.createDocument(cr, parent, "application/octet-stream", name);
         if (doc == null) throw new java.io.IOException("create file " + name);
         try (InputStream in = new FileInputStream(src);
-             OutputStream out = cr.openOutputStream(doc, "w")) {
+             OutputStream out = cr.openOutputStream(doc, "wt")) {
             byte[] buf = new byte[8192]; int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
         }
     }
 
     private void exportSaves(Uri tree) {
-        status.setText("Exporting saves…");
+        status.setText("Exporting saves...");
         importer.execute(() -> {
             int count = 0;
             try {
@@ -548,17 +592,18 @@ public final class MainActivity extends Activity {
                 final int done = count;
                 runOnUiThread(() -> {
                     status.setText("");
-                    Toast.makeText(this, "Exported " + done + " save(s) to ZQuest-Saves", Toast.LENGTH_LONG).show();
+                    Theme8.toast(this, "Exported " + done + " save(s) to ZQuest-Saves", true);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                runOnUiThread(() -> { status.setText(""); Theme8.toast(this, "Export failed: " + e.getMessage(), true); });
             }
         });
     }
 
     // Select folder = import every quest stored in the picked folder (recursively).
     private void importFolder(Uri tree) {
-        status.setText("Importing quests from folder…");
+        setRemovedQuests(new java.util.HashSet<>());      // picking the folder again asks for all of it
+        status.setText("Importing quests from folder...");
         importer.execute(() -> {
             final int[] count = {0};
             String err = null;
@@ -568,8 +613,8 @@ public final class MainActivity extends Activity {
             final String ferr = err;
             runOnUiThread(() -> {
                 status.setText("");
-                if (ferr != null) Toast.makeText(this, "Import failed: " + ferr, Toast.LENGTH_LONG).show();
-                else Toast.makeText(this, "Imported " + count[0] + " quest(s) from folder.", Toast.LENGTH_LONG).show();
+                if (ferr != null) Theme8.toast(this, "Import failed: " + ferr, true);
+                else Theme8.toast(this, "Imported " + count[0] + " quest(s) from folder.", true);
                 refreshLibrary();
             });
         });
@@ -619,7 +664,7 @@ public final class MainActivity extends Activity {
         }
         try (InputStream in = cr.openInputStream(doc)) {
             if (in == null) throw new IllegalStateException("cannot open " + dst.getName());
-            copyLimited(in, new FileOutputStream(dst));
+            copyWhole(in, dst);
         }
         return true;
     }
@@ -775,7 +820,7 @@ public final class MainActivity extends Activity {
             try {
                 final int added = walkAndImportNew(getContentResolver(), tree, DocumentsContract.getTreeDocumentId(tree), present);
                 if (added > 0) runOnUiThread(() -> {
-                    Toast.makeText(this, "Synced " + added + " quest(s) from your folder.", Toast.LENGTH_LONG).show();
+                    Theme8.toast(this, "Synced " + added + " quest(s) from your folder.", true);
                     refreshLibrary();
                 });
             } catch (Exception ignored) { }
@@ -813,6 +858,7 @@ public final class MainActivity extends Activity {
             String lower = base.toLowerCase(Locale.ROOT);
             if (lower.endsWith(".qst") || lower.endsWith(".zip")) {
                 String stem = lower.substring(0, lower.length() - 4);
+                if (removedQuests().contains(stem)) continue;
                 boolean alreadyThere = present.contains(lower) || present.contains(stem) || imported.contains(lower);
                 if (lower.endsWith(".qst")) {
                     List<String[]> mf = new ArrayList<>();
@@ -876,7 +922,7 @@ public final class MainActivity extends Activity {
             File selectedQuest = new File(quests, safeBaseName(name));
             try (InputStream input = getContentResolver().openInputStream(uri)) {
                 if (input == null) throw new IllegalStateException("cannot open file");
-                copyLimited(input, new FileOutputStream(selectedQuest));
+                copyWhole(input, selectedQuest);
             }
             return selectedQuest;
         }
@@ -884,62 +930,64 @@ public final class MainActivity extends Activity {
         throw new IllegalArgumentException("not a quest file");
     }
 
+    private void confirmImportSaves(Uri tree) {
+        Theme8.show(new AlertDialog.Builder(this).setTitle("Import saves?")
+            .setMessage("Saves in the backup replace the ones on this phone for the same quests.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Import", (d, w) -> importSaves(tree)));
+    }
+
+    /** Save files in a backup folder by real name. Older versions wrote repeats as "x.sav (1)"; the newest wins. */
+    private java.util.Map<String, String[]> backupFiles(ContentResolver cr, Uri tree, String dirId) {
+        java.util.Map<String, String[]> newest = new java.util.TreeMap<>();
+        for (String[] f : treeChildren(cr, tree, dirId)) {
+            String name = safeRawFileName(f[1]);
+            if (name == null || DCMIME_DIR.equals(f[2])) continue;
+            name = name.replaceFirst("\\.sav \\(\\d+\\)$", ".sav").replaceFirst(" \\(\\d+\\)\\.sav$", ".sav");
+            if (!name.endsWith(".sav") && !name.equals("order.txt")) continue;
+            String[] have = newest.get(name);
+            if (have == null || Long.parseLong(f[3]) > Long.parseLong(have[3])) newest.put(name, f);
+        }
+        return newest;
+    }
+
+    private int restoreFiles(ContentResolver cr, Uri tree, String dirId, File into) throws Exception {
+        java.util.Map<String, String[]> files = backupFiles(cr, tree, dirId);
+        if (!files.isEmpty() && !into.isDirectory() && !into.mkdirs()) throw new java.io.IOException("Could not create " + into.getName());
+        for (java.util.Map.Entry<String, String[]> f : files.entrySet()) {
+            try (InputStream in = cr.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, f.getValue()[0]))) {
+                if (in == null) throw new java.io.IOException("Could not read " + f.getKey());
+                copyWhole(in, new File(into, f.getKey()));
+            }
+        }
+        return files.size();
+    }
+
     private void importSaves(Uri tree) {
-        status.setText("Importing saves…");
+        status.setText("Importing saves...");
         importer.execute(() -> {
-            int count = 0;
+            String message;
             try {
                 ContentResolver cr = getContentResolver();
-                String rootId = DocumentsContract.getTreeDocumentId(tree);
+                String base = DocumentsContract.getTreeDocumentId(tree);
                 // Accept the picked folder directly, or a "ZQuest-Saves" subfolder.
-                String baseId = rootId;
-                Uri zqs = findTreeDir(cr, tree, rootId, "ZQuest-Saves");
-                if (zqs != null) baseId = DocumentsContract.getDocumentId(zqs);
-
-                Uri statesDoc = findTreeDir(cr, tree, baseId, "savestates");
-                if (statesDoc != null) {
-                    String statesId = DocumentsContract.getDocumentId(statesDoc);
-                    for (String[] q : treeChildren(cr, tree, statesId)) {
-                        if (!DCMIME_DIR.equals(q[2])) continue;
-                        File qd = new File(new File(getFilesDir(), "savestates"), q[1]);
-                        if (!qd.exists() && !qd.mkdirs()) continue;
-                        String qdId = q[0];
-                        for (String[] slot : treeChildren(cr, tree, qdId)) {
-                            if (!slot[1].endsWith(".sav")) continue;
-                            Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, slot[0]);
-                            try (InputStream in = cr.openInputStream(doc);
-                                 OutputStream out = new FileOutputStream(new File(qd, slot[1]))) {
-                                byte[] buf = new byte[8192]; int n;
-                                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                            }
-                            count++;
-                        }
-                    }
+                Uri inner = findTreeDir(cr, tree, base, "ZQuest-Saves");
+                if (inner != null) base = DocumentsContract.getDocumentId(inner);
+                int count = 0;
+                Uri states = findTreeDir(cr, tree, base, "savestates");
+                if (states != null) for (String[] quest : treeChildren(cr, tree, DocumentsContract.getDocumentId(states))) {
+                    String name = safeRawFileName(quest[1]);
+                    if (name != null && DCMIME_DIR.equals(quest[2]))
+                        count += restoreFiles(cr, tree, quest[0], new File(new File(getFilesDir(), "savestates"), name));
                 }
-
-                Uri savesDoc = findTreeDir(cr, tree, baseId, "saves");
-                if (savesDoc != null) {
-                    String savesId = DocumentsContract.getDocumentId(savesDoc);
-                    File savesLocal = new File(getFilesDir(), "saves");
-                    for (String[] f : treeChildren(cr, tree, savesId)) {
-                        if (!f[1].endsWith(".sav") && !"order.txt".equals(f[1])) continue;
-                        Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, f[0]);
-                        try (InputStream in = cr.openInputStream(doc);
-                             OutputStream out = new FileOutputStream(new File(savesLocal, f[1]))) {
-                            byte[] buf = new byte[8192]; int n;
-                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                        }
-                        count++;
-                    }
-                }
-                final int done = count;
-                runOnUiThread(() -> {
-                    status.setText("");
-                    Toast.makeText(this, "Imported " + done + " save(s).", Toast.LENGTH_LONG).show();
-                });
+                Uri saves = findTreeDir(cr, tree, base, "saves");
+                if (saves != null) count += restoreFiles(cr, tree, DocumentsContract.getDocumentId(saves), new File(getFilesDir(), "saves"));
+                message = count == 0 ? "No saves found in that folder." : "Imported " + count + (count == 1 ? " save." : " saves.");
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                message = "Import failed: " + e.getMessage();
             }
+            final String result = message;
+            runOnUiThread(() -> { status.setText(""); Theme8.toast(this, result, true); refreshLibrary(); });
         });
     }
 
@@ -950,7 +998,7 @@ public final class MainActivity extends Activity {
             if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
                 // Multiple quests picked together: import them all into the library
                 // without auto-launching the game (so you can add everything up front).
-                status.setText("Importing quests…");
+                status.setText("Importing quests...");
                 final android.net.Uri[] uris = new android.net.Uri[data.getClipData().getItemCount()];
                 for (int i = 0; i < uris.length; i++) uris[i] = data.getClipData().getItemAt(i).getUri();
                 importer.execute(() -> {
@@ -961,7 +1009,7 @@ public final class MainActivity extends Activity {
                     final int n = ok;
                     runOnUiThread(() -> {
                         status.setText("");
-                        Toast.makeText(this, "Added " + n + " quest" + (n == 1 ? "" : "s") + ".", Toast.LENGTH_LONG).show();
+                        Theme8.toast(this, "Added " + n + " quest" + (n == 1 ? "" : "s") + ".", true);
                         refreshLibrary();
                     });
                 });
@@ -971,7 +1019,7 @@ public final class MainActivity extends Activity {
         } else if (requestCode == REQUEST_EXPORT && resultCode == RESULT_OK && data != null && data.getData() != null) {
             exportSaves(data.getData());
         } else if (requestCode == REQUEST_IMPORT && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            importSaves(data.getData());
+            confirmImportSaves(data.getData());
         } else if (requestCode == REQUEST_FOLDER && resultCode == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();
             try {
@@ -1000,7 +1048,7 @@ public final class MainActivity extends Activity {
     private void importQuest(Uri uri) {
         chooseButton.setEnabled(false);
         progress.setVisibility(View.VISIBLE);
-        status.setText("Importing quest…");
+        status.setText("Importing quest...");
 
         importer.execute(() -> {
             try {
@@ -1020,7 +1068,7 @@ public final class MainActivity extends Activity {
                     selectedQuest = new File(quests, safeBaseName(name));
                     try (InputStream input = getContentResolver().openInputStream(uri)) {
                         if (input == null) throw new IllegalStateException("Could not open the selected file.");
-                        copyLimited(input, new FileOutputStream(selectedQuest));
+                        copyWhole(input, selectedQuest);
                     }
                 } else if (lowerName.endsWith(".zip")) {
                     selectedQuest = importQuestArchive(uri, quests, name);
@@ -1045,7 +1093,7 @@ public final class MainActivity extends Activity {
                     progress.setVisibility(View.GONE);
                     chooseButton.setEnabled(true);
                     status.setText(error.getMessage() == null ? "Could not import this quest." : error.getMessage());
-                    Toast.makeText(this, status.getText(), Toast.LENGTH_LONG).show();
+                    Theme8.toast(this, status.getText(), true);
                 });
             }
         });
@@ -1066,6 +1114,7 @@ public final class MainActivity extends Activity {
         }
         if (!questFolder.mkdirs()) throw new IllegalStateException("Could not create the quest folder.");
 
+        boolean complete = false;
         try (InputStream source = getContentResolver().openInputStream(uri)) {
             if (source == null) throw new IllegalStateException("Could not open the selected ZIP file.");
             try (ZipInputStream zip = new ZipInputStream(source)) {
@@ -1092,9 +1141,12 @@ public final class MainActivity extends Activity {
                 }
                 if (selectedQuest != null) {
                     writeImportMarker(questFolder, uri, archiveName);
+                    complete = true;
                     return selectedQuest;
                 }
             }
+        } finally {
+            if (!complete) deleteTree(questFolder);   // no broken leftovers on the shelf
         }
         throw new IllegalArgumentException("The ZIP archive does not contain a .qst quest file.");
     }
@@ -1156,10 +1208,12 @@ public final class MainActivity extends Activity {
         return archiveName + "|" + size;
     }
 
+    private File resourceMarker() { return new File(getFilesDir(), ".resources-installed-v5"); }
+
     private synchronized void copyResourcesIfNeeded() throws Exception {
         // Bumped to v5 so existing installs extract timidity/FluidR3_GM.sf2 for
         // the TinySoundFont MIDI synthesizer.
-        File marker = new File(getFilesDir(), ".resources-installed-v5");
+        File marker = resourceMarker();
         if (marker.isFile()) return;
 
         copyAssetTree("", getFilesDir());
@@ -1213,6 +1267,17 @@ public final class MainActivity extends Activity {
         return base;
     }
 
+    /** Writes beside the target and swaps it in, so an interrupted copy never leaves half a file. */
+    private static void copyWhole(InputStream input, File target) throws Exception {
+        File part = new File(target.getPath() + ".part");
+        try {
+            copyLimited(input, new FileOutputStream(part));
+            if (!part.renameTo(target)) throw new java.io.IOException("Could not write " + target.getName());
+        } finally {
+            part.delete();                          // does nothing after a successful swap
+        }
+    }
+
     private static void copyLimited(InputStream input, OutputStream output) throws Exception {
         copyLimited(input, output, MAX_QUEST_BYTES);
     }
@@ -1244,17 +1309,6 @@ public final class MainActivity extends Activity {
             }
             return total;
         }
-    }
-
-    // Adds two or more buttons side-by-side on one even row of the library grid.
-    private void styleZcButton(Button button) {
-        button.setBackgroundResource(R.drawable.zc_button);
-        button.setTextColor(getColor(R.color.zc_cyan));
-        button.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        button.setAllCaps(false);
-        button.setMinHeight(dp(48));
-        button.setPadding(dp(12), dp(8), dp(12), dp(8));
-        button.setLetterSpacing(0.04f);
     }
 
     private int dp(int value) {

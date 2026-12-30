@@ -32,6 +32,8 @@ int android_game_top_px = 0;
 // rather than being stamped into the backbuffer, so the render tree owns it like
 // everything else: the framework clears and redraws it when marked dirty, and a frame
 // that differs only in the overlay presents because of that pending redraw.
+extern bool android_menu_open;
+
 static RenderTreeItem rti_overlay("overlay");
 static std::vector<std::string> overlay_lines_left, overlay_lines_right;
 static ALLEGRO_FONT* overlay_font;
@@ -394,7 +396,7 @@ static void configure_overlay()
 		lines_left.push_back(fmt::format("Recording, frame {}", replay_get_frame()));
 	if (auto debugger = zscript_debugger_get_if_open(); debugger && debugger->state == Debugger::State::Paused)
 		lines_right.push_back("PAUSED (DEBUGGER)");
-	else if (Paused)
+	else if (Paused && !android_menu_open)
 		lines_right.push_back("PAUSED");
 	if (Saving && use_save_indicator)
 		lines_right.push_back("SAVING ...");

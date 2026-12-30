@@ -20,6 +20,8 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.OverScroller;
 
+import org.liballeg.android.Theme8;
+
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,18 +35,26 @@ import java.util.Random;
  */
 final class QuestShelf extends View {
     interface OnPlay { void play(File quest); }
+    interface OnHold { void hold(Item quest); }
 
     static final class Item {
         final String title; final File file; final boolean played; final Bitmap cover;
         Item(String title, File file, File coverFile, File saveFile) {
             this.title = title; this.file = file;
-            Bitmap b = coverFile.isFile() ? BitmapFactory.decodeFile(coverFile.getPath()) : null;
+            Bitmap b = coverFile.isFile() ? BitmapFactory.decodeFile(coverFile.getPath(), small()) : null;
             played = b != null || saveFile.isFile();   // saves can predate covers
             cover = b != null ? b : tileMap(title);
         }
     }
 
-    private static final int INK = 0xFF0B0F0C, CREAM = 0xFFFFF3D6, GREEN = 0xFF8FE04B, GOLD = 0xFFFFB52E;
+    /** Half the memory per cover; big libraries hold a lot of them. */
+    private static BitmapFactory.Options small() {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inPreferredConfig = Bitmap.Config.RGB_565;
+        return o;
+    }
+
+    private static final int INK = Theme8.INK, CREAM = Theme8.CREAM, GREEN = Theme8.GREEN, GOLD = Theme8.GOLD;
 
     private final List<Item> items = new ArrayList<>();
     private final Paint pixels = new Paint();
@@ -54,15 +64,19 @@ final class QuestShelf extends View {
     private final OverScroller scroller;
     private final int slop;
     private final OnPlay onPlay;
+    private final OnHold onHold;
+    private final Runnable holdTimer = this::held;
+    private boolean wasHeld;
     private final float density;
     private VelocityTracker velocity;
     private float position, downX, downY, lastX;                     // position is in cards, not pixels
     private boolean dragging;
     private int settled = -1;
 
-    QuestShelf(Context context, Typeface font, OnPlay onPlay) {
+    QuestShelf(Context context, Typeface font, OnPlay onPlay, OnHold onHold) {
         super(context);
         this.onPlay = onPlay;
+        this.onHold = onHold;
         density = getResources().getDisplayMetrics().density;
         scroller = new OverScroller(context);
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
@@ -88,6 +102,17 @@ final class QuestShelf extends View {
         invalidate();
     }
 
+    Item selected() { return items.isEmpty() ? null : items.get(current()); }
+
+    private void held() {
+        int i = thumbAt(downX, downY);
+        if (i < 0 && Math.abs(downX - getWidth() / 2f) <= cardW() / 2 && downY < cardY() + cardH() / 2) i = current();
+        if (i < 0) return;
+        wasHeld = true;
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        onHold.hold(items.get(i));
+    }
+
     private int current() { return Math.max(0, Math.min(items.size() - 1, Math.round(position))); }
 
     private void describe() {
@@ -100,9 +125,9 @@ final class QuestShelf extends View {
     private static final int COLS = 3;
 
     private boolean upright() { return getHeight() > getWidth(); }
-    private float cardH() { return upright() ? Math.min(getWidth() * .80f / RATIO, getHeight() * .46f) : Math.min(getHeight() * .66f, getWidth() * .5f / RATIO); }
+    private float cardH() { return upright() ? Math.min(getWidth() * .80f / RATIO, getHeight() * .46f) : Math.min(getHeight() * .61f, getWidth() * .5f / RATIO); }
     private float cardW() { return cardH() * RATIO; }
-    private float cardY() { return upright() ? 14 * density + cardH() / 2 : getHeight() * .44f; }
+    private float cardY() { return upright() ? 14 * density + cardH() / 2 : getHeight() * .40f; }
     private float step() { return cardW() * (upright() ? .92f : .86f); }
 
     // The upright grid of small covers.
@@ -237,16 +262,20 @@ final class QuestShelf extends View {
         velocity.addMovement(e);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                scroller.forceFinished(true); downX = lastX = e.getX(); downY = e.getY(); dragging = false; return true;
+                scroller.forceFinished(true); downX = lastX = e.getX(); downY = e.getY(); dragging = false; wasHeld = false;
+                postDelayed(holdTimer, ViewConfiguration.getLongPressTimeout() + 150); return true;
             case MotionEvent.ACTION_MOVE:
                 if (Math.abs(e.getX() - downX) > slop && !(hasGrid() && downY > gridTop())) dragging = true;
+                if (dragging || Math.abs(e.getY() - downY) > slop) removeCallbacks(holdTimer);
                 if (dragging) {
                     position = Math.max(-.3f, Math.min(items.size() - .7f, position - (e.getX() - lastX) / step()));
                     describe(); invalidate();
                 }
                 lastX = e.getX(); return true;
             case MotionEvent.ACTION_UP:
-                if (dragging) {
+                removeCallbacks(holdTimer);
+                if (wasHeld) { /* the hold already acted */ }
+                else if (dragging) {
                     velocity.computeCurrentVelocity(1000);
                     glideTo(Math.round(position - velocity.getXVelocity() / step() * .18f));
                 } else {
@@ -259,6 +288,7 @@ final class QuestShelf extends View {
                 }
                 // fall through
             case MotionEvent.ACTION_CANCEL:
+                removeCallbacks(holdTimer);
                 if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) glideTo(current());
                 velocity.recycle(); velocity = null; return true;
             default: return true;

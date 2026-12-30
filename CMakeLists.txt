@@ -429,7 +429,7 @@ if(ANDROID)
 		allegro5
 		GIT_REPOSITORY https://github.com/connorjclark/allegro5.git
 		GIT_TAG        aae80ca3573e19702cfc2338591a575dc75eb647
-		PATCH_COMMAND  git restore . && git apply ${CMAKE_SOURCE_DIR}/third_party/allegro5-android-teardown.patch
+		PATCH_COMMAND  git restore . && git apply ${CMAKE_SOURCE_DIR}/third_party/allegro5-android-teardown.patch && git apply ${CMAKE_SOURCE_DIR}/third_party/allegro5-android-audio-stop.patch
 		EXCLUDE_FROM_ALL
 	)
 else()

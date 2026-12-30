@@ -1,5 +1,6 @@
 #include "zc/zelda.h"
 
+#include <atomic>
 #include <mutex>
 #include <condition_variable>
 #include "zconfig.h"
@@ -312,6 +313,7 @@ bool show_layers[7] = {true,true,true,true,true,true,true};
 bool show_layer_over=true, show_layer_push=true, show_sprites=true, show_ffcs=true, show_hitboxes=false, show_walkflags=false, show_ff_scripts=false, show_effectflags = false, show_trigger_prox = false;
 
 
+bool android_menu_open = false; // the Android menu says it is paused by being there
 bool Throttlefps = true, MenuOpen = false, ClickToFreeze=false, Paused=false, Saving=false,
 	Advance=false, ShowFPS = true, Showpal=false, disableClickToFreeze=false, SaveDragResize=false,
 	DragAspect=false, SaveWinPos=false, scaleForceInteger=false, stretchGame=false;
@@ -480,6 +482,9 @@ volatile int32_t framecnt=0;
 
 bool update_hw_pal = false;
 PALETTE* hw_palette = NULL;
+#ifdef __ANDROID__
+extern std::atomic<bool> android_in_background;
+#endif
 void update_hw_screen()
 {
 	if (is_headless())
@@ -502,6 +507,14 @@ void update_hw_screen()
 	framecnt = framecnt + 1;
 
 	zalleg_process_display_events();
+#ifdef __ANDROID__
+	// Out of sight: wait here, still answering the display so Android can take the surface.
+	while (android_in_background && !Quit)
+	{
+		al_rest(0.03);
+		zalleg_process_display_events();
+	}
+#endif
 	if (update_hw_pal && hw_palette)
 	{
 		zc_set_palette(*hw_palette);
@@ -4285,6 +4298,28 @@ Java_org_liballeg_android_PlayerActivity_nativeGameTopPx(JNIEnv* env, jobject ob
 	return android_game_top_px;
 }
 
+// Set while the app is out of sight; update_hw_screen() then parks the game thread.
+std::atomic<bool> android_in_background = false;
+extern "C" JNIEXPORT void JNICALL
+Java_org_liballeg_android_PlayerActivity_nativeSetBackground(JNIEnv* env, jobject obj, jboolean b)
+{
+	(void)env;
+	(void)obj;
+	android_in_background = b;
+	// Unplug the mixer: nothing is rendered or played, and every sound picks up where it was.
+	// (A voice fed by a mixer can't be paused directly.)
+	static bool unplugged = false;
+	if (!al_is_audio_installed()) return;
+	ALLEGRO_VOICE* voice = al_get_default_voice();
+	ALLEGRO_MIXER* mixer = al_get_default_mixer();
+	if (!voice || !mixer || unplugged == (bool)b) return;
+	if (b)
+		al_detach_voice(voice);
+	else
+		al_attach_mixer_to_voice(mixer, voice);
+	unplugged = b;
+}
+
 // The cog menu sets/resumes the engine pause deterministically through this flag
 // instead of toggling F3, whose synthetic keypress could get dropped and leave the
 // game stuck paused after the menu closed.
@@ -4294,44 +4329,7 @@ Java_org_liballeg_android_PlayerActivity_nativeSetPaused(JNIEnv* env, jobject ob
 	(void)env;
 	(void)obj;
 	Paused = (p != 0);
-}
-
-// ---- Native More-Options (font prefs) for the cog menu ----
-// Mirrors ZCOptionsDialog's Fonts tab. slot: 0=DLG font,1=DLG scale,2=GUI
-// font,3=GUI scale,4=Title font,5=Title scale.
-extern bool reload_fonts;
-static const int pref_q[6] = {CFONT_DLG, CFONT_DLG, CFONT_GUI, CFONT_GUI, CFONT_TITLE, CFONT_TITLE};
-extern "C" JNIEXPORT jint JNICALL
-Java_org_liballeg_android_PlayerActivity_nativeGetFontPref(JNIEnv* env, jobject obj, jint slot)
-{
-	(void)env; (void)obj;
-	int q = pref_q[slot];
-	bool scale = (slot % 2) == 1;
-	std::string key = get_font_cfgname(scale, q);
-	return zc_get_config("ZQ_GUI", key.c_str(), scale ? 1 : get_def_fontid(q));
-}
-extern "C" JNIEXPORT void JNICALL
-Java_org_liballeg_android_PlayerActivity_nativeSetFontPref(JNIEnv* env, jobject obj, jint slot, jint val)
-{
-	(void)env; (void)obj;
-	int q = pref_q[slot];
-	bool scale = (slot % 2) == 1;
-	std::string key = get_font_cfgname(scale, q);
-	zc_set_config("ZQ_GUI", key.c_str(), (int)val);
-	reload_fonts = true;
-}
-extern "C" JNIEXPORT jint JNICALL
-Java_org_liballeg_android_PlayerActivity_nativeFontCount(JNIEnv* env, jobject obj)
-{
-	(void)env; (void)obj;
-	return (jint)font_max;
-}
-extern "C" JNIEXPORT jstring JNICALL
-Java_org_liballeg_android_PlayerActivity_nativeFontNameAt(JNIEnv* env, jobject obj, jint i)
-{
-	(void)obj;
-	const char* name = (i >= 0 && i < font_max) ? get_zc_fontname(i) : nullptr;
-	return env->NewStringUTF(name ? name : "");
+	android_menu_open = Paused;
 }
 
 // Drives ZC's mouse-driven GUI (menus, jwin dialogs) from touch. ZC polls the

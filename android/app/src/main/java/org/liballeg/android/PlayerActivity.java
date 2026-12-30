@@ -27,7 +27,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import android.widget.Toast;
 import android.util.Log;
 
 import java.util.HashMap;
@@ -54,7 +53,6 @@ public final class PlayerActivity extends AllegroActivity {
     private View settingsSubPanel;
     private View engineMenuPanel;
     private final java.util.ArrayList<View> enginePages = new java.util.ArrayList<>();
-    private int fontPickSlot = -1;   // which More-Options slot the page-12 chooser edits
     private View menuScrim;
     private float padScale = 0.65f;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -90,6 +88,7 @@ public final class PlayerActivity extends AllegroActivity {
     private native int nativeGameBottomPx();
     private native int nativeGameTopPx();
     private native void nativeSetPaused(boolean pause);
+    private native void nativeSetBackground(boolean background);
     private native void nativeConfigOp(int op);
     private native int nativeGetToggle(int id);
     private native int nativeGetGameKey(int btnId);
@@ -100,10 +99,6 @@ public final class PlayerActivity extends AllegroActivity {
     private native int nativePanGet();
     private native void nativePanSet(int value);
     private native String nativeQuestInfo();
-    private native int nativeFontCount();
-    private native String nativeFontNameAt(int i);
-    private native int nativeGetFontPref(int slot);
-    private native void nativeSetFontPref(int slot, int val);
 
     /** Types one character into the engine, as a real keyboard would. */
     private native void nativeSendGameChar(int ch);
@@ -243,7 +238,7 @@ public final class PlayerActivity extends AllegroActivity {
 
         // Settings card: one gear opens a menu holding every action that used to
         // sit on the top bar, so screen real estate goes to the game itself.
-        padScale = getSharedPreferences("zquestclassic", MODE_PRIVATE).getInt("pad-scale", 65) / 100f;
+        padScale = padPercent() / 100f;
 
         // The cog menu (gear opens it) and its scrim are built in ensureMenuOverlay()
         // and added in a separate overlay ABOVE the pad — so the menu always draws
@@ -320,7 +315,7 @@ public final class PlayerActivity extends AllegroActivity {
         // Movement stick, plus the Nintendo-style A/B/X/Y diamond.
         stick = new StickView();
         int faceSize = sc(90);
-        int diamondSize = (int) (faceSize * 2.96f);          // square buttons meet at the corners
+        int diamondSize = (int) (faceSize * 3.06f);          // square buttons just clear each other at the corners
         facePad = new FrameLayout(this);
         facePad.addView(makePadControl(2, "X", faceSize),
                 new FrameLayout.LayoutParams(faceSize, faceSize, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
@@ -502,10 +497,10 @@ public final class PlayerActivity extends AllegroActivity {
     private void saveGameNow() {
         try {
             nativeSaveGame();
-            Toast.makeText(this, "Saving…", Toast.LENGTH_SHORT).show();
+            Theme8.toast(this, "Saving...", false);
         } catch (UnsatisfiedLinkError noSave) {
             // Library not linked yet (before the game loop starts); non-fatal.
-            Toast.makeText(this, "Not in a game yet", Toast.LENGTH_SHORT).show();
+            Theme8.toast(this, "Not in a game yet", false);
         }
     }
 
@@ -513,29 +508,51 @@ public final class PlayerActivity extends AllegroActivity {
     private void loadGameNow() {
         try {
             nativeLoadGame();
-            Toast.makeText(this, "Opening save slots…", Toast.LENGTH_SHORT).show();
+            Theme8.toast(this, "Opening save slots...", false);
         } catch (UnsatisfiedLinkError noLoad) {
-            Toast.makeText(this, "Not in a game yet", Toast.LENGTH_SHORT).show();
+            Theme8.toast(this, "Not in a game yet", false);
         }
     }
 
     /** Quick-save: one hidden state, auto-overwritten, apart from the named slots. */
     private void quickSaveNow() {
-        try {
-            nativeQuickSave();
-            Toast.makeText(this, "Quick saved", Toast.LENGTH_SHORT).show();
-        } catch (UnsatisfiedLinkError noQ) {
-            Toast.makeText(this, "Not in a game yet", Toast.LENGTH_SHORT).show();
-        }
+        writeQuickState(() -> Theme8.toast(this, "Quick saved", false));
+    }
+
+    /**
+     * Asks the engine for a snapshot and runs done once it is really on disk. The engine
+     * only answers between frames, so the menu (which pauses the game) has to close first.
+     * It swaps the file in whole, so a new timestamp means a complete file.
+     */
+    private void writeQuickState(Runnable done) {
+        final java.io.File state = quickState();
+        dismissCogMenu();
+        // Push the old timestamp back so "changed" is unmistakable on coarse clocks.
+        if (state.isFile()) state.setLastModified(state.lastModified() - 5000);
+        final long marked = state.lastModified();
+        try { nativeQuickSave(); }
+        catch (UnsatisfiedLinkError noGame) { Theme8.toast(this, "Not in a game yet", false); return; }
+        final long giveUp = android.os.SystemClock.uptimeMillis() + 6000;
+        mainHandler.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (state.isFile() && state.lastModified() != marked) { done.run(); return; }
+                if (android.os.SystemClock.uptimeMillis() < giveUp) { mainHandler.postDelayed(this, 80); return; }
+                Theme8.toast(PlayerActivity.this, "Couldn't save. Try again once you can move.", true);
+            }
+        }, 80);
+    }
+
+    private java.io.File quickState() {
+        return new java.io.File(new java.io.File(getFilesDir(), "quick"), questKey() + ".state");
     }
 
     /** Quick-load: restores the last quick save. */
     private void quickLoadNow() {
         try {
             nativeQuickLoad();
-            Toast.makeText(this, "Quick load…", Toast.LENGTH_SHORT).show();
+            Theme8.toast(this, "Quick load...", false);
         } catch (UnsatisfiedLinkError noQ) {
-            Toast.makeText(this, "Not in a game yet", Toast.LENGTH_SHORT).show();
+            Theme8.toast(this, "Not in a game yet", false);
         }
     }
 
@@ -558,26 +575,20 @@ public final class PlayerActivity extends AllegroActivity {
     }
     private java.io.File stateSlotFile(int slot) { return new java.io.File(stateDir(), "slot" + (slot + 1) + ".sav"); }
 
-    /** Save the full world state into one of the 3 slots. The engine writes the
-     *  live snapshot (.state) on its own thread, so copy it into the slot a beat
-     *  after. (The .sav beside it is only the progress blob — the full world —
-     *  hero, enemies, screen buffers — lives in .state, which quick-load reads.) */
+    /** Saves the exact moment (hero, enemies, screen) into one of the 3 slots. */
     private void saveStateNow(int slot) {
-        try { nativeQuickSave(); }
-        catch (UnsatisfiedLinkError noGame) {
-            Toast.makeText(this, "Not in a game yet", Toast.LENGTH_SHORT).show(); return;
-        }
-        final java.io.File src = new java.io.File(new java.io.File(getFilesDir(), "quick"), questKey() + ".state");
         final java.io.File dst = stateSlotFile(slot);
-        mainHandler.postDelayed(() -> {
+        writeQuickState(() -> {
             try {
-                if (!src.exists()) { Toast.makeText(this, "Nothing to save yet", Toast.LENGTH_SHORT).show(); return; }
-                copyFile(src, dst);
-                Toast.makeText(this, "Saved state to slot " + (slot + 1), Toast.LENGTH_SHORT).show();
+                // Copy beside the slot, then swap, so a failure can't damage the old save.
+                java.io.File tmp = new java.io.File(dst.getPath() + ".tmp");
+                copyFile(quickState(), tmp);
+                if (!tmp.renameTo(dst)) throw new java.io.IOException("rename");
+                Theme8.toast(this, "Saved to slot " + (slot + 1), false);
             } catch (java.io.IOException io) {
-                Toast.makeText(this, "Couldn't save slot " + (slot + 1), Toast.LENGTH_SHORT).show();
+                Theme8.toast(this, "Couldn't save slot " + (slot + 1), false);
             }
-        }, 450);
+        });
     }
 
     /** Restore a full-world save state slot, then jump straight back into the game. */
@@ -585,14 +596,15 @@ public final class PlayerActivity extends AllegroActivity {
         final java.io.File src = stateSlotFile(slot);
         final java.io.File dst = new java.io.File(new java.io.File(getFilesDir(), "quick"), questKey() + ".state");
         try {
-            if (!src.exists()) { Toast.makeText(this, "Slot " + (slot + 1) + " is empty", Toast.LENGTH_SHORT).show(); return; }
+            if (!src.exists()) { Theme8.toast(this, "Slot " + (slot + 1) + " is empty", false); return; }
             copyFile(src, dst);
+            dismissCogMenu();
             nativeQuickLoad();
-            Toast.makeText(this, "Restored slot " + (slot + 1), Toast.LENGTH_SHORT).show();
+            Theme8.toast(this, "Restored slot " + (slot + 1), false);
         } catch (java.io.IOException io) {
-            Toast.makeText(this, "Couldn't load slot " + (slot + 1), Toast.LENGTH_SHORT).show();
+            Theme8.toast(this, "Couldn't load slot " + (slot + 1), false);
         } catch (UnsatisfiedLinkError e) {
-            Toast.makeText(this, "Not in a game yet", Toast.LENGTH_SHORT).show();
+            Theme8.toast(this, "Not in a game yet", false);
         }
     }
 
@@ -604,19 +616,17 @@ public final class PlayerActivity extends AllegroActivity {
             boolean has = f.exists() && f.length() > 0;
             String when = has ? " (" + fmt.format(new java.util.Date(f.lastModified())) + ")" : "";
             items[i] = (saving ? "Save to slot " : "Restore slot ") + (i + 1)
-                    + (has ? " ✓" : " (empty)") + when;
+                    + (has ? " *" : " (empty)") + when;
         }
-        new AlertDialog.Builder(this).setTitle(saving ? "Save State" : "Load State")
-            .setItems(items, (d, w) -> { d.dismiss(); if (saving) saveStateNow(w); else loadStateNow(w); })
-            .show();
+        Theme8.show(new AlertDialog.Builder(this).setTitle(saving ? "Save State" : "Load State")
+            .setItems(items, (d, w) -> { d.dismiss(); if (saving) saveStateNow(w); else loadStateNow(w); }));
     }
 
     private void toggleGamePad() {
         boolean show = !controlsShown();
         setControlsVisible(show);
         if (!show) {
-            Toast.makeText(this, "Controls hidden — press and hold the screen to bring them back",
-                    Toast.LENGTH_LONG).show();
+            Theme8.toast(this, "Controls hidden. Press and hold the screen to bring them back", true);
         }
     }
 
@@ -641,9 +651,8 @@ public final class PlayerActivity extends AllegroActivity {
         if (menuOpen()) return;
         boolean show = !controlsShown();
         setControlsVisible(show);
-        Toast.makeText(this, show ? "Controls shown"
-                : "Controls hidden — hold the screen to bring them back",
-                Toast.LENGTH_SHORT).show();
+        Theme8.toast(this, show ? "Controls shown"
+                : "Controls hidden. Hold the screen to bring them back", false);
     };
 
     private boolean menuOpen() {
@@ -890,6 +899,16 @@ public final class PlayerActivity extends AllegroActivity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (!syntheticKey && handleGamepadKey(event)) return true;
+        // Back (button or edge swipe) steps through the menu. Leaving a game is Home or
+        // Quit, so a stray swipe near the stick can't throw away progress.
+        if (!syntheticKey && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                if (!anyEnginePageVisible()) openCogMenu();
+                else if (currentPage == 0) dismissCogMenu();
+                else showEnginePage(backPage(currentPage));
+            }
+            return true;
+        }
         if (textCapture && !syntheticKey && event.getAction() == KeyEvent.ACTION_DOWN) {
             int code = event.getKeyCode();
             if (code == KeyEvent.KEYCODE_DEL) {
@@ -1208,6 +1227,14 @@ public final class PlayerActivity extends AllegroActivity {
             knobPaint.setAntiAlias(false);
         }
 
+        /** Thumb movement on the stick is never the system's back swipe. */
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            if (android.os.Build.VERSION.SDK_INT >= 29)
+                setSystemGestureExclusionRects(java.util.Collections.singletonList(new android.graphics.Rect(0, 0, r - l, b - t)));
+        }
+
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             bounds.set(0, 0, w, h);
@@ -1476,14 +1503,32 @@ public final class PlayerActivity extends AllegroActivity {
         return Theme8.box(0xF7161D17, Theme8.GREEN, dp(3), 2);
     }
 
-    /** Sheet height, capped at 400dp so it never swallows a landscape screen. */
+    /** Tallest a sheet may get; shorter pages shrink to fit their rows. */
     private int panelHeightPx() {
         int screenH = getResources().getDisplayMetrics().heightPixels;
-        return Math.max(dp(220), Math.min(dp(400), (int) (screenH * 0.75f)));
+        return Math.max(dp(220), Math.min(dp(520), (int) (screenH * 0.84f)));
+    }
+
+    /** The biggest pad, in percent, whose stick and buttons don't run into each other on this screen. */
+    private int maxPadPercent() {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        int[] si = safeInsets();
+        float w = (m.widthPixels - Math.max(si[0], dp(12)) - Math.max(si[2], dp(14))) / m.density;
+        float h = (m.heightPixels - Math.max(si[1], dp(12)) - Math.max(si[3], dp(20))) / m.density;
+        // Unscaled sizes from addTouchControls(): stick 260 + 6, diamond 276, shoulders 78, center row 70.
+        float fit = (w - 30) / (266 + 276);
+        if (w < h) fit = Math.min(fit, (h - (m.heightPixels * .08f + m.widthPixels * .75f) / m.density - 16) / (341 + 260 + 78));
+        else fit = Math.min(fit, (h - 56) / (276 + 2 * 78));
+        return Math.max(45, Math.min(150, (int) (fit * 100)));
+    }
+
+    /** The chosen size, held to what fits. The choice itself is kept for the other orientation. */
+    private int padPercent() {
+        return Math.min(maxPadPercent(), getSharedPreferences("zquestclassic", MODE_PRIVATE).getInt("pad-scale", 65));
     }
 
     private LinearLayout makePadSizeRow() {
-        int percent = getSharedPreferences("zquestclassic", MODE_PRIVATE).getInt("pad-scale", 65);
+        int percent = padPercent();
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1505,7 +1550,7 @@ public final class PlayerActivity extends AllegroActivity {
         sb.setProgressTintList(android.content.res.ColorStateList.valueOf(Theme8.GREEN));
         sb.setThumbTintList(android.content.res.ColorStateList.valueOf(Theme8.GREEN));
         sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Theme8.DIM));
-        sb.setMax(110);                                  // 40%..150%
+        sb.setMax(maxPadPercent() - 40);                 // from 40% up to what fits
         sb.setProgress(percent - 40);
         LinearLayout.LayoutParams slp =
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -1521,6 +1566,10 @@ public final class PlayerActivity extends AllegroActivity {
                     .edit().putInt("pad-scale", np).apply();
                 rebuildControls();
             }
+        });
+        toggleRenders.add(() -> {                        // the limit differs once the phone is turned
+            sb.setMax(maxPadPercent() - 40);
+            sb.setProgress(padPercent() - 40);
         });
         return row;
     }
@@ -1566,11 +1615,10 @@ public final class PlayerActivity extends AllegroActivity {
     private void pickPan() {
         String[] opts = {"Mono", "1/2", "3/4", "Full"};
         final int cur = nativePanGet();
-        new AlertDialog.Builder(this)
+        Theme8.show(new AlertDialog.Builder(this)
             .setTitle("Pan")
             .setSingleChoiceItems(opts, (cur >= 0 && cur < 4) ? cur : 0, (d, w) -> { nativePanSet(w); d.dismiss(); refreshEnginePage(9); })
-            .setNegativeButton("Cancel", null)
-            .show();
+            .setNegativeButton("Cancel", null));
     }
 
     private void changePadScale(int delta) {
@@ -1628,11 +1676,9 @@ public final class PlayerActivity extends AllegroActivity {
     /** Which menu page the "‹ Back" row of page n should return to (its parent). */
     private int backPage(int n) {
         switch (n) {
-            case 7: return 5;          // More Options -> Options
             case 8: return 1;          // Load Quest -> Game
             case 9: case 10: return 2; // Sound / Controls -> Settings
             case 11: return 3;         // Configs -> Misc
-            case 12: return 7;         // font/scale chooser -> More Options
             case 13: return 1;         // Saves -> Game
             case 14: case 16: return 10; // Gamepad / On-screen pad -> Controls
             case 15: return 14;        // Gamepad Buttons -> Gamepad
@@ -1663,19 +1709,86 @@ public final class PlayerActivity extends AllegroActivity {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pv.getLayoutParams();
             int pl = parent.getPaddingLeft();
             int pt = parent.getPaddingTop();
+            // Pages are kept between openings, so fit them to the screen as it is now:
+            // a sheet built upright would otherwise run off a sideways screen.
+            int width = Math.min(dp(330), parent.getWidth() - dp(24));
+            pv.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            int height = Math.min(pv.getMeasuredHeight(), Math.max(dp(220), Math.min(dp(520), (int) (parent.getHeight() * .84f))));
+            lp.width = width;
+            lp.height = height;
             lp.gravity = Gravity.NO_GRAVITY;
-            lp.leftMargin = Math.max(0, (parent.getWidth()  - pv.getWidth())  / 2 - pl);
-            lp.topMargin  = Math.max(0, (parent.getHeight() - pv.getHeight()) / 2 - pt);
+            lp.leftMargin = Math.max(0, (parent.getWidth()  - width)  / 2 - pl);
+            lp.topMargin  = Math.max(0, (parent.getHeight() - height) / 2 - pt);
             lp.rightMargin = 0;
             lp.bottomMargin = 0;
             pv.setLayoutParams(lp);
         });
     }
 
+    /** The engine writes snapshots inside the app, where nobody can see them. Move them to the gallery. */
+    private void takeSnapshot() {
+        final java.io.File dir = new java.io.File(getFilesDir(), "snapshots");
+        final java.util.Set<String> before = new java.util.HashSet<>();
+        String[] had = dir.list();
+        if (had != null) before.addAll(java.util.Arrays.asList(had));
+        nativeMenuAction(6);
+        mainHandler.postDelayed(() -> new Thread(() -> {
+            String message = "Couldn't take a snapshot";
+            String[] now = dir.list();
+            if (now != null) for (String name : now) {
+                if (before.contains(name)) continue;
+                java.io.File shot = new java.io.File(dir, name);
+                try { message = shareSnapshot(shot); shot.delete(); }
+                catch (Exception e) { Log.e("ZQuestClassic", "snapshot", e); }
+            }
+            final String result = message;
+            mainHandler.post(() -> showToast(result));
+        }, "snapshot").start(), 700);
+    }
+
+    private String shareSnapshot(java.io.File shot) throws java.io.IOException {
+        String name = questKey() + " " + new java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US).format(new java.util.Date()) + ".png";
+        if (android.os.Build.VERSION.SDK_INT < 29) {          // older Android would need a storage permission
+            java.io.File dir = getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES);
+            if (dir == null) throw new java.io.IOException("no storage");
+            copyFile(shot, new java.io.File(dir, name));
+            return "Snapshot saved in " + dir.getPath();
+        }
+        android.content.ContentValues v = new android.content.ContentValues();
+        v.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name);
+        v.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+        v.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ZQuest Classic");
+        android.net.Uri uri = getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+        if (uri == null) throw new java.io.IOException("no gallery");
+        try (java.io.InputStream in = new java.io.FileInputStream(shot);
+             java.io.OutputStream o = getContentResolver().openOutputStream(uri)) {
+            if (o == null) throw new java.io.IOException("no gallery");
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
+        }
+        return "Snapshot saved to your gallery";
+    }
+
     /** A Setting toggle: runs the engine action but keeps the cog menu OPEN so
      *  several can be flipped at once (the user taps the cog/outside to close). */
     private void eRow(LinearLayout l, String label, int id) {
         l.addView(makeSettingsRow(label, () -> nativeMenuAction(id)));
+    }
+
+    /** Every switch on the built pages. One can flip another, and quests can change them too. */
+    private final java.util.List<Runnable> toggleRenders = new java.util.ArrayList<>();
+    private void renderToggles() { for (Runnable render : toggleRenders) render.run(); }
+
+    /** Throws away the built menu pages so they show the current settings when next opened. */
+    private void dropPages() {
+        for (int i = 0; i < enginePages.size(); i++) {
+            View page = enginePages.get(i);
+            if (page == null) continue;
+            if (page.getParent() == menuOverlay) menuOverlay.removeView(page);
+            enginePages.set(i, null);
+        }
+        toggleRenders.clear();
     }
 
     /**
@@ -1693,8 +1806,9 @@ public final class PlayerActivity extends AllegroActivity {
         };
         l.addView(buildToggledRow(label, () -> {
             nativeMenuAction(id);
-            mainHandler.postDelayed(render, 120);
+            mainHandler.postDelayed(this::renderToggles, 120);
         }, state));
+        toggleRenders.add(render);
         render.run();
     }
 
@@ -1705,10 +1819,10 @@ public final class PlayerActivity extends AllegroActivity {
         final Runnable render = () -> {
             boolean shown = getSharedPreferences("zquestclassic", MODE_PRIVATE)
                     .getBoolean("controls-visible", true);
-            state.setText(shown ? "HIDE" : "SHOW");
+            state.setText(shown ? "ON" : "OFF");
             state.setTextColor(shown ? Theme8.GREEN : Theme8.DIM);
         };
-        l.addView(buildToggledRow("Show/Hide Pad", () -> {
+        l.addView(buildToggledRow("Touch Pad", () -> {
             toggleGamePad();
             render.run();   // the pref cache updates synchronously
         }, state));
@@ -1731,46 +1845,22 @@ public final class PlayerActivity extends AllegroActivity {
         row.addView(title, new LinearLayout.LayoutParams(0, dp(54), 1f));
         state.setTypeface(Theme8.font(this));
         state.setTextSize(10);
-        state.setGravity(Gravity.CENTER);
-        state.setPadding(0, 0, dp(8), 0);
-        row.addView(state, new LinearLayout.LayoutParams(dp(64), dp(54)));
+        state.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        state.setMaxWidth(dp(130));                          // room for font names
+        state.setMaxLines(2);
+        state.setLineSpacing(0, 1.3f);
+        state.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        state.setPadding(dp(8), 0, 0, 0);
+        row.addView(state, new LinearLayout.LayoutParams(-2, dp(54)));
         row.setOnClickListener(v -> onTap.run());
         row.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(54)));
         return row;
     }
 
-    /** More-Options row: shows the current font/scale value and opens the in-menu
-     *  chooser (page 12) instead of a popup dialog. */
-    private void addValueRow(LinearLayout l, String label, int slot) {
-        final TextView state = new TextView(this);
-        final Runnable render = () -> {
-            state.setText(fontSlotValue(slot, nativeGetFontPref(slot)));
-            state.setTextColor(Theme8.GOLD);
-        };
-        l.addView(buildToggledRow(label, () -> {
-            fontPickSlot = slot;
-            showEnginePage(12);
-        }, state));
-        render.run();
-    }
-
-    /** Current label for a More-Options slot: the font name, or "xN" for a scale. */
-    private String fontSlotValue(int slot, int val) {
-        if (slot % 2 == 1) return "x" + val;                       // scale slot
-        int cnt = nativeFontCount();
-        if (val >= 0 && val < cnt) {
-            String n = nativeFontNameAt(val);
-            if (n != null && !n.isEmpty()) return n;
-        }
-        return "default";
-    }
-
     /** Small bottom toast, e.g. to confirm a Screenshot/Quick-Save landed (the engine
      *  itself pops its own error dialog if the operation actually failed). */
     private void showToast(String msg) {
-        Toast t = Toast.makeText(this, msg, Toast.LENGTH_SHORT);
-        t.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, dp(90));
-        t.show();
+        Theme8.toast(this, msg, false);
     }
 
     // ---- Config slots: three named snapshots of the live config (zc.cfg). One slot is
@@ -1848,7 +1938,8 @@ public final class PlayerActivity extends AllegroActivity {
         if (!slotHasContent(slot)) { showToast("Slot empty"); return; }
         try {
             copyFile(slotFile(slot), cfgFile());
-            nativeConfigOp(1);   // reload the settings from the slot, live
+            nativeMenuAction(41);   // reload the settings from the slot, live
+            mainHandler.postDelayed(() -> { dropPages(); showEnginePage(11); }, 200);
             setActiveSlot(slot); // this slot is now the active config
             showToast("Loaded \"" + readConfigNames()[slot] + "\"");
         } catch (java.io.IOException e) {
@@ -1875,8 +1966,8 @@ public final class PlayerActivity extends AllegroActivity {
     private void configAction(int slot) {
         String base = readConfigNames()[slot];
         boolean isActive = (slot == activeSlot());
-        new AlertDialog.Builder(this)
-            .setTitle((isActive ? "Active \u2014 " : "") + base)
+        Theme8.show(new AlertDialog.Builder(this)
+            .setTitle((isActive ? "* " : "") + base)
             .setItems(new String[] {
                 "Save to \"" + base + "\"",
                 "Load \"" + base + "\"",
@@ -1888,21 +1979,25 @@ public final class PlayerActivity extends AllegroActivity {
                 else if (w == 1) { loadFromSlot(slot); refreshConfigs(); }
                 else if (w == 2) renameDialog(slot);
                 else if (w == 3) { if (isActive) resetConfig(); else resetSlot(slot); }
-            })
-            .show();
+            }));
     }
     private void renameDialog(int slot) {
         EditText et = new EditText(this);
         et.setText(readConfigNames()[slot]);
-        new AlertDialog.Builder(this)
+        Theme8.text(et, 11, Theme8.CREAM);
+        et.setSingleLine(true);
+        android.widget.FrameLayout.LayoutParams etSize = new FrameLayout.LayoutParams(-1, -2);
+        etSize.setMargins(dp(20), dp(8), dp(20), 0);
+        FrameLayout etBox = new FrameLayout(this);
+        etBox.addView(et, etSize);
+        Theme8.show(new AlertDialog.Builder(this)
             .setTitle("Rename config")
-            .setView(et)
+            .setView(etBox)
             .setPositiveButton("OK", (d, w) -> {
                 renameSlot(slot, et.getText().toString().trim());
                 refreshConfigs();
             })
-            .setNegativeButton("Cancel", null)
-            .show();
+            .setNegativeButton("Cancel", null));
     }
     private void refreshConfigs() {
         if (enginePages != null && enginePages.size() > 11) {
@@ -1917,7 +2012,8 @@ public final class PlayerActivity extends AllegroActivity {
     private void resetConfig() {
         try {
             writeConfig("");   // empty config file => the engine falls back to its built-in defaults
-            nativeConfigOp(2);
+            nativeMenuAction(42);
+            mainHandler.postDelayed(() -> { dropPages(); showEnginePage(11); }, 200);
             showToast("Defaults restored");
         } catch (java.io.IOException e) {
             showToast("Couldn't reset config");
@@ -1944,7 +2040,6 @@ public final class PlayerActivity extends AllegroActivity {
                 l.addView(makeSettingsRow("Settings", () -> showEnginePage(2), -1, true));
                 l.addView(makeSettingsRow("Misc", () -> showEnginePage(3), -1, true));
                 l.addView(makeSettingsRow("Cheats", () -> showEnginePage(4), -1, true));
-                l.addView(makeSettingsRow("Options", () -> showEnginePage(5), -1, true));
                 break;
             case 1:
                 l.addView(makeSettingsHeader("Game"));
@@ -1969,22 +2064,19 @@ public final class PlayerActivity extends AllegroActivity {
                 l.addView(makeSettingsRow("Controls", () -> showEnginePage(10), -1, true));
                 l.addView(makeSettingsRow("Sound", () -> showEnginePage(9), -1, true));
                 addToggleRow(l, "Show FPS", 9);
-                addToggleRow(l, "Cap FPS", 10); addToggleRow(l, "Show Time", 11); addToggleRow(l, "Click to Freeze", 17);
+                addToggleRow(l, "Cap FPS", 10); addToggleRow(l, "Show Time", 11); 
                 addToggleRow(l, "Heart Beep", 12); addToggleRow(l, "Trans. Layers", 13); addToggleRow(l, "Up+A+B Quit", 14);
-                addToggleRow(l, "Volume Keys", 15); addToggleRow(l, "Save Indicator", 16);
+                addToggleRow(l, "Save Indicator", 16);
+                addToggleRow(l, "Reduce Flashing", 28);
                 addPadToggleRow(l);
                 l.addView(makePadSizeRow());
                 break;
             case 3:
                 l.addView(makeSettingsHeader("Misc"));
-                eRow(l, "Fullscreen", 5);
-                l.addView(makeSettingsRow("Snapshot", () -> {
-                    nativeMenuAction(6);
-                    showToast("Snapshot taken");
-                }));
+                l.addView(makeSettingsRow("Snapshot", this::takeSnapshot));
                 l.addView(makeSettingsRow("Configs", () -> showEnginePage(11), -1, true));
                 l.addView(makeSettingsRow("Quest Info", () -> showQuestInfo())); addToggleRow(l, "Stretch Game Area", 25);
-                addToggleRow(l, "Lock Aspect Ratio", 26); addToggleRow(l, "Lock Integer Scale", 27);
+                addToggleRow(l, "Lock Integer Scale", 27);
                 break;
             case 4:
                 l.addView(makeSettingsHeader("Cheats"));
@@ -1993,53 +2085,13 @@ public final class PlayerActivity extends AllegroActivity {
                 eRow(l, "Kill All Enemies", 20);
                 eRow(l, "Refill Life", 21); eRow(l, "Refill Magic", 22);
                 break;
-            case 5:
-                l.addView(makeSettingsHeader("Options"));
-                addToggleRow(l, "Epilepsy Reduction", 28);
-                addToggleRow(l, "Pause In Background", 29);
-                l.addView(makeSettingsRow("More Options", () -> showEnginePage(7), -1, true));
-                break;
-            case 7:
-                l.addView(makeSettingsHeader("More Options"));
-                addValueRow(l, "Dialog Font", 0);
-                addValueRow(l, "Dialog Scale", 1);
-                addValueRow(l, "GUI Font", 2);
-                addValueRow(l, "GUI Scale", 3);
-                addValueRow(l, "Title Font", 4);
-                addValueRow(l, "Title Scale", 5);
-                break;
-            case 12:
-                l.addView(makeSettingsHeader("More Options"));
-                {
-                    int slot = fontPickSlot;
-                    boolean scale = slot % 2 == 1;
-                    l.addView(makeSettingsHeader(scale ? "Scale" : "Font"));
-                    int cur = nativeGetFontPref(slot);
-                    if (scale) {
-                        for (int v = 1; v <= 3; v++) {
-                            final int fv = v;
-                            l.addView(makeSettingsRow(("x" + v) + (cur == v ? "   ✓" : ""),
-                                () -> { nativeSetFontPref(slot, fv); refreshEnginePage(7); }));
-                        }
-                    } else {
-                        int cnt = nativeFontCount();
-                        for (int i = 0; i < cnt; i++) {
-                            String fname = nativeFontNameAt(i);
-                            if (fname == null || fname.isEmpty()) continue;
-                            final int fi = i;
-                            final boolean current = (cur == i);
-                            l.addView(makeSettingsRow(fname + (current ? "   ✓" : ""),
-                                () -> { nativeSetFontPref(slot, fi); refreshEnginePage(7); }));
-                        }
-                    }
-                }
-                break;
             case 9:
                 l.addView(makeSettingsHeader("Sound"));
-                l.addView(makeVolumeRow("Music", 0));
+                l.addView(makeVolumeRow("MIDI music", 0));
                 l.addView(makeVolumeRow("SFX", 1));
-                l.addView(makeVolumeRow("Ambience", 2));
+                l.addView(makeVolumeRow("Music files", 2));
                 l.addView(makeSettingsRow("Pan", this::pickPan));
+                l.addView(makeSettingsNote("MIDI music is built into a quest. Music files are the songs that come beside it."));
                 break;
             case 8:
                 l.addView(makeSettingsHeader("Load Quest"));
@@ -2062,7 +2114,7 @@ public final class PlayerActivity extends AllegroActivity {
                 for (int i = 0; i < CTRL_PROFILE_COUNT; i++) {
                     final int p = i;
                     String name = ctrlProfileName(i);
-                    if (i == active) name = "Active \u2014 " + name;
+                    if (i == active) name = "* " + name;
                     l.addView(makeSettingsRow(name, () -> {
                         ctrlPrefs().edit().putInt("ctrl-active", p).apply();
                         refreshEnginePage(14);
@@ -2074,7 +2126,7 @@ public final class PlayerActivity extends AllegroActivity {
             }
             case 15: {
                 int active = ctrlActiveProfile();
-                l.addView(makeSettingsHeader("Gamepad \u2014 " + ctrlProfileName(active)));
+                l.addView(makeSettingsHeader("Gamepad: " + ctrlProfileName(active)));
                 for (int i = 0; i < CTRL_PAD_BUTTONS.length; i++) {
                     l.addView(ctrlBindRow(active, CTRL_PAD_BUTTONS[i], CTRL_PAD_LABELS[i]));
                 }
@@ -2087,7 +2139,7 @@ public final class PlayerActivity extends AllegroActivity {
                 for (int i = 0; i < CTRL_PROFILE_COUNT; i++) {
                     final int p = i;
                     String name = padProfileName(i);
-                    if (i == active) name = "Active \u2014 " + name;
+                    if (i == active) name = "* " + name;
                     l.addView(makeSettingsRow(name, () -> {
                         ctrlPrefs().edit().putInt("pad-active", p).apply();
                         addTouchControls();
@@ -2108,7 +2160,7 @@ public final class PlayerActivity extends AllegroActivity {
                 for (int i = 0; i < NUM_CONFIG_SLOTS; i++) {
                     final int slot = i;
                     boolean isAct = (i == act);
-                    String lbl = (isAct ? "Active \u2014 " : "") + cfgNames[slot]
+                    String lbl = (isAct ? "* " : "") + cfgNames[slot]
                                + (isAct ? "" : (slotHasContent(slot) ? "" : "  (empty)"));
                     l.addView(makeSettingsRow(lbl, () -> configAction(slot), -1, true));
                 }
@@ -2131,7 +2183,9 @@ public final class PlayerActivity extends AllegroActivity {
             // renames call refreshConfigs, which clears the entry and re-shows)
             // would otherwise stack duplicate menu views on top of each other.
             if (old != null && old.getParent() == menuOverlay) menuOverlay.removeView(old);
-            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Math.min(dp(330), getResources().getDisplayMetrics().widthPixels - dp(24)), panelHeightPx(), Gravity.CENTER);
+            int width = Math.min(dp(330), getResources().getDisplayMetrics().widthPixels - dp(24));
+            s.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(width, Math.min(s.getMeasuredHeight(), panelHeightPx()), Gravity.CENTER);
             menuOverlay.addView(s, p);
         }
         return s;
@@ -2154,7 +2208,7 @@ public final class PlayerActivity extends AllegroActivity {
         row.addView(title, new LinearLayout.LayoutParams(0, dp(54), 1f));
         TextView sub = new TextView(this);
         String kn = nativeGetGameKeyName(btn);
-        sub.setText(kn == null ? "—" : kn);
+        sub.setText(kn == null ? "-" : kn);
         Theme8.text(sub, 9, Theme8.GOLD);
         sub.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(sub, new LinearLayout.LayoutParams(dp(120), dp(54)));
@@ -2182,11 +2236,10 @@ public final class PlayerActivity extends AllegroActivity {
         // Alphabetical keycodes (1..26) then allegro's arrows/space/enter/lshift.
         final int[] codes = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
                 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 84, 85, 82, 83, 75, 67, 115 };
-        new AlertDialog.Builder(this)
+        Theme8.show(new AlertDialog.Builder(this)
             .setTitle(label)
             .setItems(names, (d, w) -> { nativeBindGameKey(btn, codes[w]); refreshEnginePage(10); })
-            .setNegativeButton("Cancel", null)
-            .show();
+            .setNegativeButton("Cancel", null));
     }
 
     private View ctrlBindRow(final int profile, final int keyCode, final String label) {
@@ -2226,14 +2279,13 @@ public final class PlayerActivity extends AllegroActivity {
         String[] choices = new String[CTRL_ACTION_NAMES.length + 1];
         System.arraycopy(CTRL_ACTION_NAMES, 0, choices, 0, CTRL_ACTION_NAMES.length);
         choices[CTRL_ACTION_NAMES.length] = "None";
-        new AlertDialog.Builder(this)
+        Theme8.show(new AlertDialog.Builder(this)
             .setTitle(label + " sends")
             .setItems(choices, (d, w) -> {
                 ctrlBind(profile, keyCode, w < CTRL_ACTIONS.length ? CTRL_ACTIONS[w] : -1);
                 refreshEnginePage(15);
             })
-            .setNegativeButton("Cancel", null)
-            .show();
+            .setNegativeButton("Cancel", null));
     }
 
     private View padBindRow(final int profile, final int slot, final String label) {
@@ -2273,20 +2325,19 @@ public final class PlayerActivity extends AllegroActivity {
         String[] choices = new String[CTRL_ACTION_NAMES.length + 1];
         System.arraycopy(CTRL_ACTION_NAMES, 0, choices, 0, CTRL_ACTION_NAMES.length);
         choices[CTRL_ACTION_NAMES.length] = "None";
-        new AlertDialog.Builder(this)
+        Theme8.show(new AlertDialog.Builder(this)
             .setTitle(label + " sends")
             .setItems(choices, (d, w) -> {
                 padBind(profile, slot, w < CTRL_ACTIONS.length ? CTRL_ACTIONS[w] : -1);
                 addTouchControls();
                 refreshEnginePage(16);
             })
-            .setNegativeButton("Cancel", null)
-            .show();
+            .setNegativeButton("Cancel", null));
     }
 
     private View ctrlRightStickRow() {
         final boolean on = ctrlPrefs().getBoolean("ctrl-rs", true);
-        return makeSettingsRow("Right stick \u2014 " + (on ? "ON" : "OFF"), () -> {
+        return makeSettingsRow("Right stick: " + (on ? "ON" : "OFF"), () -> {
             ctrlPrefs().edit().putBoolean("ctrl-rs", !on).apply();
             refreshEnginePage(14);
         });
@@ -2430,6 +2481,8 @@ public final class PlayerActivity extends AllegroActivity {
         if (cogMenuOpen) return;
         cogMenuOpen = true;
         // The pad stays visible underneath the menu (user preference); only pause.
+        renderToggles();
+        for (View page : enginePages) if (page != null) page.scrollTo(0, 0);   // pages are kept; start at the top
         showEnginePage(0);
         nativeSetPaused(true);   // deterministic pause (not an F3 toggle)
     }
@@ -2460,7 +2513,6 @@ public final class PlayerActivity extends AllegroActivity {
         Theme8.show(new AlertDialog.Builder(this)
             .setTitle(title)
             .setMessage(msg)
-            .setCancelable(false)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Yes", (d, w) -> engineAction(id)));
     }
@@ -2526,7 +2578,7 @@ public final class PlayerActivity extends AllegroActivity {
             dismissCogMenu();
             returnToLibrary();
         } catch (Exception e) {
-            Toast.makeText(this, "Could not load quest: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Theme8.toast(this, "Could not load quest: " + e.getMessage(), true);
         }
     }
 
@@ -2538,32 +2590,14 @@ public final class PlayerActivity extends AllegroActivity {
                 ? (android.widget.ScrollView) enginePages.get(n) : null;
         final int scrollY = (cur != null) ? cur.getScrollY() : -1;
         hideEnginePages();
-        if (enginePages.size() > n) enginePages.set(n, null);
+        if (enginePages.size() > n) {
+            if (cur != null && cur.getParent() == menuOverlay) menuOverlay.removeView(cur);
+            enginePages.set(n, null);
+        }
         showEnginePage(n);
         android.widget.ScrollView next = (n < enginePages.size() && enginePages.get(n) instanceof android.widget.ScrollView)
                 ? (android.widget.ScrollView) enginePages.get(n) : null;
         if (next != null && scrollY > 0) next.post(() -> next.scrollTo(0, scrollY));
-    }
-
-    /** Centered single-choice picker for a More-Options font/scale slot. */
-    private void pickFontOption(String label, int slot, boolean scale) {
-        java.util.ArrayList<String> names = new java.util.ArrayList<>();
-        java.util.ArrayList<Integer> vals = new java.util.ArrayList<>();
-        if (scale) {
-            for (int v = 1; v <= 3; v++) { names.add("x" + v); vals.add(v); }
-        } else {
-            int cnt = nativeFontCount();
-            for (int i = 0; i < cnt; i++) {
-                String n = nativeFontNameAt(i);
-                if (n != null && n.length() > 0) { names.add(n); vals.add(i); }
-            }
-        }
-        String[] arr = names.toArray(new String[0]);
-        new AlertDialog.Builder(this)
-            .setTitle(label)
-            .setItems(arr, (d, w) -> { nativeSetFontPref(slot, vals.get(w)); refreshEnginePage(7); })
-            .setNegativeButton("Cancel", null)
-            .show();
     }
 
     private void rebuildControls() {
@@ -2637,6 +2671,25 @@ public final class PlayerActivity extends AllegroActivity {
                 | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+
+    /** Out of sight the game stops completely: no progress, no sound, no battery use. */
+    @Override
+    public void onStop() {
+        if (!returningToLibrary && !isFinishing()) nativeSetBackground(true);
+        super.onStop();
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        nativeSetBackground(false);
+    }
+
+    @Override
+    public void onDestroy() {
+        nativeSetBackground(false);          // the engine has to run to shut down
+        super.onDestroy();
     }
 
     @Override

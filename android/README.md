@@ -34,6 +34,7 @@ Opening the app shows the library rather than jumping straight into a game:
 - **Add** imports `.qst` or `.zip` files. A `.zip` is extracted into its own
   folder so the music and extra files a quest ships with are kept.
 - **Load** opens a save state, and **Title** opens ZQuest's own title screen.
+- Hold a cover to remove that quest. Its saves stay on the phone.
 - **More** has **Select folder**, which imports every quest in a folder and
   checks it again each time the app opens, plus save export and import.
 

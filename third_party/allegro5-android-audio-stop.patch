@@ -1,0 +1,18 @@
+diff --git a/addons/audio/opensl.c b/addons/audio/opensl.c
+index 4f5cf6e..a0c8546 100644
+--- a/addons/audio/opensl.c
++++ b/addons/audio/opensl.c
+@@ -669,8 +669,13 @@ static int _opensl_stop_voice(ALLEGRO_VOICE* voice)
+       data->status = STOPPING;
+    }
+ 
++   /* The caller holds voice->mutex, and the update thread may be waiting for it
++    * inside _al_voice_update. Let go while waiting or neither can move.
++    */
+    while (data->status != STOPPED){
++      al_unlock_mutex(voice->mutex);
+       al_rest(0.001);
++      al_lock_mutex(voice->mutex);
+    }
+ 
+    return 0;

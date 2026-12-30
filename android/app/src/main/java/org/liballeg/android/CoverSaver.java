@@ -49,8 +49,8 @@ final class CoverSaver {
             lit++;
             left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
         }
-        // A fade or a dark room would make a black cover, so keep the previous one.
-        if (right - left < 80 || bottom - top < 60 || lit < (right - left) * (bottom - top) / 4) return;
+        // A fade, a dark room or the sliding item screen would make a black cover, so keep the previous one.
+        if (right - left < 80 || bottom - top < 60 || lit < (right - left) * (bottom - top) * 2 / 5) return;
         File dir = target.getParentFile(), tmp = new File(dir, target.getName() + ".tmp");
         if (!dir.isDirectory() && !dir.mkdirs()) return;
         try (FileOutputStream out = new FileOutputStream(tmp)) {

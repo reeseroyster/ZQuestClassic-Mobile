@@ -4557,15 +4557,6 @@ Java_org_liballeg_android_PlayerActivity_nativeConfigOp(JNIEnv* env, jobject obj
 {
 	(void)env; (void)obj;
 	if (op == 0) { save_game_configs(); return; }   // flush current settings to zc.cfg
-	// op 1 (apply profile) and op 2 (reset): Java has already put the right contents
-	// in zc.cfg (the restored profile for 1, an empty file for 2). Reload the a4
-	// config from disk and re-apply every settings global so it takes effect live.
-	if (op == 1 || op == 2)
-	{
-		set_config_file(get_config_file_name());
-		load_game_configs();
-		if (op == 2) flush_config_file();   // persist the reset (empty) config
-	}
 }
 
 // Live on/off state for the Java cog-menu toggles, so a row can show ON / OFF.
@@ -4581,16 +4572,12 @@ Java_org_liballeg_android_PlayerActivity_nativeGetToggle(JNIEnv* env, jobject ob
 		case 12: return heart_beep ? 1 : 0;
 		case 13: return TransLayers ? 1 : 0;
 		case 14: return NESquit ? 1 : 0;
-		case 15: return volkeys ? 1 : 0;
 		case 16: return use_save_indicator ? 1 : 0;
-		case 17: return ClickToFreeze ? 1 : 0;
 		case 18: return cheat_superman ? 1 : 0;   // Invincible
 		case 19: return walk_through_walls ? 1 : 0; // Walk Thru Walls
 		case 25: return stretchGame ? 1 : 0;
-		case 26: return DragAspect ? 1 : 0;
 		case 27: return scaleForceInteger ? 1 : 0;
 		case 28: return epilepsyFlashReduction ? 1 : 0;
-		case 29: return pause_in_background ? 1 : 0;
 		default: return 0;
 	}
 }
@@ -5714,15 +5701,31 @@ int32_t onFullscreenMenu()
 
 // Native Android cog menu: run the same handlers the desktop ESC menu uses,
 // on the game thread. Ids are shared with PlayerActivity.java.
+void apply_volume();
+
 void zc_android_menu_action(int id)
 {
 	switch(id)
 	{
 		case 1: onCustomGame(); break;      // Load Quest...
-		case 2: onTryQuitMenu(); break;     // End Game
-		case 3: onReset(); break;           // Reset
-		case 4: onExit(); break;            // Quit
-		case 5: onFullscreenMenu(); break;  // Fullscreen (no-op on Android)
+		// The Android menu has already asked, so these skip the desktop confirmation.
+		case 2:                             // End Game
+			if (can_f6_menu() && get_qr(qr_OLD_F6))
+			{
+				if (repaircharge) // no dodging a door repair charge
+				{
+					game->change_drupy(-repaircharge);
+					repaircharge = 0;
+				}
+				Quit = qQUIT;
+			}
+			else onTryQuitMenu();
+			break;
+		case 3: Quit = qRESET; replay_quit(); break;
+		case 4:
+			if (replay_is_replaying()) replay_quit();
+			Quit = qEXIT;
+			break;
 		case 6: onSnapshot(); break;        // Take Snapshot
 		case 7: OnSaveZCConfig(); break;    // Save ZC Configuration
 		case 8: onQuest(); break;           // Quest Info...
@@ -5732,9 +5735,7 @@ void zc_android_menu_action(int id)
 		case 12: onHeartBeep(); break;
 		case 13: onTransLayers(); break;
 		case 14: onNESquit(); break;
-		case 15: onVolKeys(); break;
 		case 16: onSaveIndicator(); break;
-		case 17: onClickToFreeze(); break;
 		case 18: onClock(); break;          // Invincible
 		case 19: onNoWalls(); break;        // Walk Through Walls
 		case 20: onKillCheat(); break;      // Kill All Enemies
@@ -5743,11 +5744,17 @@ void zc_android_menu_action(int id)
 		case 23: onControls(); break;       // Control Schemes
 		case 24: onSound(); break;          // Sound...
 		case 25: onStretchGame(); break;    // Stretch Game Area
-		case 26: onDragAspect(); break;     // Lock Aspect Ratio
 		case 27: onIntegerScaling(); break; // Lock Integer Scale
-		case 28: onEpilepsy(); break;       // Epilepsy Flash Reduction
-		case 29: onPauseInBackground(); break;
-		case 30: call_zc_options_dlg(); break; // More Options
+		case 28:                            // Reduce Flashing
+			epilepsyFlashReduction = !epilepsyFlashReduction;
+			zc_set_config(cfg_sect, "epilepsy_flash_reduction", epilepsyFlashReduction ? 1 : 0);
+			break;
+		case 41:                            // zc.cfg was replaced: apply it
+		case 42:                            // zc.cfg was emptied: back to defaults
+			set_config_file(get_config_file_name());
+			load_game_configs();
+			apply_volume();
+			break;
 		default: break;
 	}
 }

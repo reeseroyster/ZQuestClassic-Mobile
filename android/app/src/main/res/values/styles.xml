@@ -3,21 +3,21 @@
     <!-- One look for the library, the pad and every dialog: dark panels, a hard green
          pixel border, cream text and the Press Start font. -->
     <style name="Theme.ZQuestMobile" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/zc_background</item>
-        <item name="android:colorBackground">@color/zc_background</item>
+        <item name="android:windowBackground">@color/shelf_ink</item>
+        <item name="android:colorBackground">@color/shelf_ink</item>
         <item name="android:colorAccent">@color/shelf_green</item>
         <item name="android:colorPrimary">@color/shelf_panel</item>
-        <item name="android:colorPrimaryDark">@color/zc_background</item>
+        <item name="android:colorPrimaryDark">@color/shelf_ink</item>
         <item name="android:textColorPrimary">@color/shelf_cream</item>
-        <item name="android:textColorSecondary">@color/zc_text_dim</item>
+        <item name="android:textColorSecondary">@color/shelf_dim</item>
         <item name="android:textColorHighlight">@color/shelf_green</item>
-        <item name="android:statusBarColor">@color/zc_background</item>
-        <item name="android:navigationBarColor">@color/zc_background</item>
+        <item name="android:statusBarColor">@color/shelf_ink</item>
+        <item name="android:navigationBarColor">@color/shelf_ink</item>
         <item name="android:alertDialogTheme">@style/Dialog.ZQuestMobile</item>
     </style>
 
     <style name="Dialog.ZQuestMobile" parent="@android:style/Theme.Material.Dialog.Alert">
-        <item name="android:windowBackground">@drawable/shelf_dialog</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:colorAccent">@color/shelf_green</item>
         <item name="android:textColorPrimary">@color/shelf_cream</item>
         <item name="android:textColorAlertDialogListItem">@color/shelf_cream</item>

@@ -1,5 +1,5 @@
 <p align="center">
-  <img style="image-rendering: pixelated" width=400px src="./.github/logo-mobile.png" alt="ZQuest Classic Mobile logo"/>
+  <img style="image-rendering: pixelated" width=500px src="./.github/logo-mobile.png" alt="ZQuest Classic Mobile logo"/>
 </p>
 
 # ZQuest Classic Mobile
@@ -8,48 +8,54 @@
 
 This repo did none of that work. It is simply the existing ZQuest Classic engine, ported to Android **by an AI agent**. We wrote almost nothing ourselves. If you enjoy this, thank [the ZQuest Classic team](https://github.com/ZQuestClassic), not us. And if you want to build or contribute to the real thing, [upstream](https://github.com/ZQuestClassic/ZQuestClassic) is the place to do it.
 
-It began as an early alpha; it is a regular release now. Rough edges still turn up and help is welcome. But the authors of record, always, are upstream's.
+The authors of record, always, are upstream's.
 
-[Releases](https://github.com/reeseroyster/ZQuestClassic-Mobile/releases) · [Upstream project](https://github.com/ZQuestClassic/ZQuestClassic) · [Port patch](./android-port.patch)
-
-## Status
-
-Playable. Quests load and play on a phone with touch controls, fullscreen,
-gamepad support and proper save/load, but this is still a young port and not
-every quest or device has been tested. It is not affiliated with the ZQuest
-Classic team; all engine credit belongs to them.
-
-## Contributing
-
-This is meant to grow past one person. It began as a proof of concept and is now
-open-source. **Pull requests are just as welcome as issue reports.** Current
-priorities if you want a place to start:
-
-- **Physical gamepad/controller support** (the next item on the roadmap)
-- Porting the **quest editor** to mobile
-- **Testing on more devices** (audio, touch layout, orientation)
-
-The whole thing is built with an AI agent doing much of the scaffolding and
-testing, so the bar to contribute is low and help is wanted.
-Open an issue to chat about an idea first if you like, or jump straight in.
+[Releases](https://github.com/reeseroyster/ZQuestClassic-Mobile/releases/latest) · [Upstream project](https://github.com/ZQuestClassic/ZQuestClassic) · [Report a problem](https://github.com/reeseroyster/ZQuestClassic-Mobile/issues)
 
 ## Install
 
-Grab the latest `ZQuestClassicMobile-*.apk` from the [releases page](https://github.com/reeseroyster/ZQuestClassic-Mobile/releases) and sideload it, or track this repo with [Obtainium](https://github.com/ImranR98/Obtainium) to get updates automatically. Then add your quests (a `.qst` or a `.zip` containing one) and tap one to play.
+1. Download the newest `ZQuestClassicMobile-*.apk` from the [latest release](https://github.com/reeseroyster/ZQuestClassic-Mobile/releases/latest) and open it on your phone. It needs Android 6 or newer.
+2. Get a quest. [PureZC](https://www.purezc.net) has hundreds of free ones.
+3. Open the app and press **Add**. It takes `.qst` files and `.zip` files with a quest inside.
+
+[Obtainium](https://github.com/ImranR98/Obtainium) can watch this repo and update the app for you.
+
+## What it does
+
+- **Quest shelf.** Every quest gets a cover, taken from the last thing you saw in it. It works upright and sideways.
+- **Touch controls.** A stick, A/B/X/Y, L/R, L2/R2, Map and Start. You can resize them, change what each one does, or hide them.
+- **Controllers.** Bluetooth pads work, with three button profiles you can edit.
+- **Saves.** Normal saves, three save states per quest, and a quick save. You can export them and bring them back in.
+- **Music.** MIDI, NSF, GBS, OGG, MP3 and the other formats ZQuest Classic plays.
+- **Menus made for a phone.** Settings, cheats and quest switching open right over the game.
+
+If a quest has its own `music` folder, keep them together in one folder and use **More > Select folder**. Adding only the `.qst` file leaves the music behind.
+
+## Status
+
+It's playable, but this is still a young port, and not every quest or phone has been tested. It isn't affiliated with the ZQuest Classic team.
+
+## Contributing
+
+Bug reports are the biggest help. Most of the fixes so far came from players who opened an issue. Say which quest, which phone and what happened.
+
+Pull requests are welcome too. Good places to start:
+
+- Bringing the **quest editor** to Android
+- **Testing on more devices**, for sound, touch layout and rotation
+
+An AI agent does most of the building and testing here, so you don't need to be an expert to help.
 
 ## What's in this repo
 
-- **[Releases](https://github.com/reeseroyster/ZQuestClassic-Mobile/releases)** — the current release and any preview APKs (`arm64-v8a` + `x86_64`, Android 6+).
-- **The full ported source** — the entire upstream ZQuest Classic engine plus the Android layer in `android/` (quest library, on-screen touch pad, native cog menu, save states) and the save-state serializer in `src/zc/savestate.*`.
-- **[`android-port.patch`](./android-port.patch)** — the port's changes to upstream, as a patch.
-- **Build CI** — `.github/workflows/build.yml` compiles the debug APK on every push and pull request.
-
-All game and engine credit belongs to upstream; this repository is simply where the Android port of them lives.
+- The whole ZQuest Classic engine, plus the Android app in [`android/`](./android).
+- Save states, in `src/zc/savestate.*`.
+- [`android-port.patch`](./android-port.patch), the first version of the port as a patch against upstream.
+- `.github/workflows/build.yml`, which builds the app on every push and publishes it when a version is tagged.
 
 ## Images
 
-The app adapts to any screen orientation. Here it is in portrait and landscape,
-across a few different quests.
+The app works in portrait and landscape.
 
 <table>
   <tr>
