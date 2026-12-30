@@ -27,14 +27,15 @@ Studio so that its local AAR dependency is available.
 
 Opening the app shows the library rather than jumping straight into a game:
 
-- **On this device** lists quests already imported into the app. Tapping one
-  starts it.
-- **Choose folder** picks a folder once with the system folder picker (it opens
-  in Downloads). Everything below **In \<folder name>** is then read from that
-  folder, including sub-folders, and re-read every time the library appears. A
-  `.qst` is imported as-is; a `.zip` is extracted into its own folder so the
-  music and extra files a quest ships with are kept.
-- **Import file** still does a one-off import of a single `.qst` or `.zip`.
+- Every quest has a cover, taken from the last time you played it. Quests you
+  haven't played get a small generated map.
+- Swipe, or use a D-pad or controller, to pick one. Tap the big cover or press A
+  to play. In portrait, all your quests also show as small covers underneath.
+- **Add** imports `.qst` or `.zip` files. A `.zip` is extracted into its own
+  folder so the music and extra files a quest ships with are kept.
+- **Load** opens a save state, and **Title** opens ZQuest's own title screen.
+- **More** has **Select folder**, which imports every quest in a folder and
+  checks it again each time the app opens, plus save export and import.
 
 Re-importing the same archive reopens the copy that is already there rather
 than adding a second "name (2)" entry.
