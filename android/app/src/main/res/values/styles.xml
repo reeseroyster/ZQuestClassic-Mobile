@@ -1,17 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- ZQuest dialogs are flat panels with a hard two-pixel border: no rounding,
-         no elevation. Keep the same shape here. -->
+    <!-- One look for the library, the pad and every dialog: dark panels, a hard green
+         pixel border, cream text and the Press Start font. -->
     <style name="Theme.ZQuestMobile" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/zc_background</item>
         <item name="android:colorBackground">@color/zc_background</item>
-        <item name="android:colorAccent">@color/zc_green</item>
-        <item name="android:colorPrimary">@color/zc_panel</item>
+        <item name="android:colorAccent">@color/shelf_green</item>
+        <item name="android:colorPrimary">@color/shelf_panel</item>
         <item name="android:colorPrimaryDark">@color/zc_background</item>
-        <item name="android:textColorPrimary">@color/zc_text</item>
+        <item name="android:textColorPrimary">@color/shelf_cream</item>
         <item name="android:textColorSecondary">@color/zc_text_dim</item>
-        <item name="android:textColorHighlight">@color/zc_green</item>
+        <item name="android:textColorHighlight">@color/shelf_green</item>
         <item name="android:statusBarColor">@color/zc_background</item>
         <item name="android:navigationBarColor">@color/zc_background</item>
+        <item name="android:alertDialogTheme">@style/Dialog.ZQuestMobile</item>
+    </style>
+
+    <style name="Dialog.ZQuestMobile" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/shelf_dialog</item>
+        <item name="android:colorAccent">@color/shelf_green</item>
+        <item name="android:textColorPrimary">@color/shelf_cream</item>
+        <item name="android:textColorAlertDialogListItem">@color/shelf_cream</item>
+        <item name="android:windowTitleStyle">@style/DialogTitle.ZQuestMobile</item>
+        <item name="android:fontFamily">@font/press_start</item>
+        <item name="android:textAppearanceListItemSmall">@style/DialogText.ZQuestMobile</item>
+        <item name="android:textAppearanceMedium">@style/DialogText.ZQuestMobile</item>
+        <item name="android:textAppearanceSmall">@style/DialogText.ZQuestMobile</item>
+        <item name="android:buttonBarButtonStyle">@style/DialogButton.ZQuestMobile</item>
+    </style>
+    <style name="DialogTitle.ZQuestMobile" parent="">
+        <item name="android:textAppearance">@style/DialogTitleText.ZQuestMobile</item>
+        <item name="android:maxLines">2</item>
+    </style>
+    <style name="DialogTitleText.ZQuestMobile" parent="">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/shelf_gold</item>
+        <item name="android:fontFamily">@font/press_start</item>
+    </style>
+    <style name="DialogText.ZQuestMobile" parent="">
+        <item name="android:textSize">10sp</item>
+        <item name="android:textColor">@color/shelf_cream</item>
+        <item name="android:fontFamily">@font/press_start</item>
+    </style>
+    <style name="DialogButton.ZQuestMobile" parent="@android:style/Widget.Material.Button.Borderless.Colored">
+        <item name="android:textSize">10sp</item>
+        <item name="android:fontFamily">@font/press_start</item>
     </style>
 </resources>

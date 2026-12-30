@@ -319,8 +319,8 @@ public final class PlayerActivity extends AllegroActivity {
 
         // Movement stick, plus the Nintendo-style A/B/X/Y diamond.
         stick = new StickView();
-        int faceSize = sc(98);
-        int diamondSize = (int) (faceSize * 2.6f);
+        int faceSize = sc(90);
+        int diamondSize = (int) (faceSize * 2.96f);          // square buttons meet at the corners
         facePad = new FrameLayout(this);
         facePad.addView(makePadControl(2, "X", faceSize),
                 new FrameLayout.LayoutParams(faceSize, faceSize, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
@@ -459,7 +459,7 @@ public final class PlayerActivity extends AllegroActivity {
         settingsSub.setFocusable(false);
         settingsSub.setVisibility(View.GONE);
         settingsSub.setBackground(cardBackground(false));
-        settingsSub.addView(makeSettingsRow("\u2039 Back", () -> showSettingsGrid(false)));
+        settingsSub.addView(makeSettingsRow("< Back", () -> showSettingsGrid(false)));
         settingsSub.addView(makePadSizeRow());
         FrameLayout.LayoutParams subParams = new FrameLayout.LayoutParams(dp(240), -2, Gravity.TOP | Gravity.END);
         subParams.setMargins(0, dp(8 + 46 + 6), dp(8), 0);
@@ -676,8 +676,7 @@ public final class PlayerActivity extends AllegroActivity {
     private TextView makeHeldScancode(String label, int scancode, int size) {
         TextView button = new TextView(this);
         button.setText(label);
-        button.setTextColor(Color.WHITE);
-        button.setTextSize(label.length() > 1 ? 13 : 18);
+        Theme8.text(button, 9, Theme8.CREAM);
         button.setGravity(Gravity.CENTER);
         button.setFocusable(false);
         button.setBackground(background(false));
@@ -713,7 +712,7 @@ public final class PlayerActivity extends AllegroActivity {
     private TextView makeCogButton(int size) {
         TextView b = new TextView(this);
         b.setText("\u2699");
-        b.setTextColor(Color.WHITE);
+        b.setTextColor(Theme8.GOLD);
         b.setTextSize(20);
         b.setGravity(Gravity.CENTER);
         b.setFocusable(false);
@@ -811,8 +810,11 @@ public final class PlayerActivity extends AllegroActivity {
     private TextView makePadControl(final int padSlot, String label, int size) {
         TextView button = new TextView(this);
         button.setText(label);
-        button.setTextColor(Color.WHITE);
-        button.setTextSize(label.length() > 1 ? 14 : 22);
+        Theme8.text(button, 14, padLabelColor(label));
+        // Size with the pad, so long labels still fit when it is shrunk.
+        button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size * (label.length() > 3 ? .165f : label.length() > 2 ? .22f : label.length() > 1 ? .28f : .32f));
+        button.setIncludeFontPadding(false);
+        button.setSingleLine(true);
         button.setGravity(Gravity.CENTER);
         button.setFocusable(false);
         button.setBackground(background(false));
@@ -841,6 +843,16 @@ public final class PlayerActivity extends AllegroActivity {
         return button;
     }
 
+    private static int padLabelColor(String label) {
+        switch (label) {
+            case "A": return Theme8.GREEN;
+            case "B": return 0xFFFF8B6B;
+            case "X": return 0xFF7FB8FF;
+            case "Y": return Theme8.GOLD;
+            default: return Theme8.CREAM;
+        }
+    }
+
     private void releaseEngineControl(View view) {
         Integer btn = heldEngine.remove(view);
         if (btn != null) {
@@ -849,12 +861,9 @@ public final class PlayerActivity extends AllegroActivity {
         }
     }
 
-    private GradientDrawable background(boolean pressed) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setShape(GradientDrawable.OVAL);
-        shape.setColor(pressed ? Color.argb(190, 50, 120, 210) : Color.argb(120, 20, 24, 32));
-        shape.setStroke(dp(1), Color.argb(170, 255, 255, 255));
-        return shape;
+    /** Pad buttons: see-through until pressed, so the game stays visible behind them. */
+    private android.graphics.drawable.Drawable background(boolean pressed) {
+        return Theme8.box(pressed ? 0xE65A9A2B : 0x8C161D17, pressed ? Theme8.GREEN : 0xD9FFF3D6, Math.max(2, dp(2)), 3);
     }
 
     private void sendKey(int keyCode, int action) {
@@ -1181,7 +1190,6 @@ public final class PlayerActivity extends AllegroActivity {
                 84, 85, 82, 83};   // Allegro KEY_UP/DOWN/LEFT/RIGHT, per the control scheme
         private final boolean[] held = new boolean[4];
 
-        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint knobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF bounds = new RectF();
@@ -1195,13 +1203,9 @@ public final class PlayerActivity extends AllegroActivity {
             setFocusable(false);
             setLayerType(LAYER_TYPE_SOFTWARE, null);   // no hardware layer for a 60fps overlay
 
-            ringPaint.setStyle(Paint.Style.STROKE);
-            ringPaint.setStrokeWidth(dp(2));
-            ringPaint.setColor(Color.argb(150, 255, 255, 255));
-            fillPaint.setStyle(Paint.Style.FILL);
-            fillPaint.setColor(Color.argb(70, 20, 24, 32));
-            knobPaint.setStyle(Paint.Style.FILL);
-            knobPaint.setColor(Color.argb(170, 50, 120, 210));
+            fillPaint.setAntiAlias(false);
+            fillPaint.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC));
+            knobPaint.setAntiAlias(false);
         }
 
         @Override
@@ -1221,12 +1225,37 @@ public final class PlayerActivity extends AllegroActivity {
             return radius() * 0.66f;
         }
 
+        private float cell() { return Math.max(2, dp(2)); }
+
+        /** A circle built from square rows; replaces what is under it, so layers never stack up. */
+        private void pixelDisc(Canvas canvas, float cx, float cy, float r, int color) {
+            fillPaint.setColor(color);
+            float c = cell();
+            int rows = Math.round(r / c);
+            for (int i = -rows; i < rows; i++) {
+                double y = (i + .5) / rows;
+                float half = Math.round(Math.sqrt(1 - y * y) * rows) * c;
+                canvas.drawRect(cx - half, cy + i * c, cx + half, cy + (i + 1) * c, fillPaint);
+            }
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             float r = radius();
-            canvas.drawCircle(centreX, centreY, r, fillPaint);
-            canvas.drawCircle(centreX, centreY, r, ringPaint);
-            canvas.drawCircle(centreX + knobX, centreY + knobY, r * 0.34f, knobPaint);
+            pixelDisc(canvas, centreX, centreY, r, 0xD9FFF3D6);
+            pixelDisc(canvas, centreX, centreY, r - cell(), 0x8C161D17);
+            // Four arrows, so it reads as a D-pad.
+            float c = cell(), far = r * .80f;
+            for (int i = 0; i < 3; i++) {
+                float half = c * (i + .5f), d = far - i * c;
+                knobPaint.setColor(Theme8.DIM);
+                canvas.drawRect(centreX - half, centreY - d, centreX + half, centreY - d + c, knobPaint);
+                canvas.drawRect(centreX - half, centreY + d - c, centreX + half, centreY + d, knobPaint);
+                canvas.drawRect(centreX - d, centreY - half, centreX - d + c, centreY + half, knobPaint);
+                canvas.drawRect(centreX + d - c, centreY - half, centreX + d, centreY + half, knobPaint);
+            }
+            pixelDisc(canvas, centreX + knobX, centreY + knobY, r * 0.36f, 0xFF4E8A24);
+            pixelDisc(canvas, centreX + knobX, centreY + knobY, r * 0.36f - cell(), Theme8.GREEN);
         }
 
         @Override
@@ -1357,13 +1386,8 @@ public final class PlayerActivity extends AllegroActivity {
         return Math.round(value * getResources().getDisplayMetrics().density * padScale);
     }
 
-    private GradientDrawable cardBackground(boolean pressed) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setShape(GradientDrawable.RECTANGLE);
-        shape.setColor(pressed ? Color.argb(240, 0x28, 0x30, 0x3E) : Color.argb(240, 0x31, 0x39, 0x3A));
-        shape.setStroke(dp(2), Color.rgb(0x42, 0x51, 0x52));
-        shape.setCornerRadius(dp(4));
-        return shape;
+    private android.graphics.drawable.Drawable cardBackground(boolean pressed) {
+        return Theme8.box(pressed ? Theme8.EDGE : Theme8.PANEL, Theme8.EDGE, dp(3), 1);
     }
 
     private View makeSettingsRow(String label, Runnable action) {
@@ -1373,8 +1397,8 @@ public final class PlayerActivity extends AllegroActivity {
     private View makeSettingsNote(String note) {
         TextView t = new TextView(this);
         t.setText(note);
-        t.setTextSize(12);
-        t.setTextColor(Color.argb(160, 255, 255, 255));
+        Theme8.text(t, 8, Theme8.DIM);
+        t.setLineSpacing(0, 1.5f);
         t.setPadding(dp(20), dp(2), dp(20), dp(10));
         t.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         return t;
@@ -1384,9 +1408,7 @@ public final class PlayerActivity extends AllegroActivity {
     private View makeSettingsHeader(String title) {
         TextView h = new TextView(this);
         h.setText(title.toUpperCase());
-        h.setTextSize(12);
-        h.setTypeface(null, android.graphics.Typeface.BOLD);
-        h.setTextColor(Color.rgb(0x8A, 0x91, 0x9B));
+        Theme8.text(h, 12, Theme8.GOLD);
         h.setGravity(Gravity.CENTER_VERTICAL);
         h.setPadding(dp(20), dp(16), dp(20), dp(8));
         h.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(40)));
@@ -1410,16 +1432,14 @@ public final class PlayerActivity extends AllegroActivity {
 
         TextView title = new TextView(this);
         title.setText(label);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(16);
+        Theme8.text(title, 11, Theme8.CREAM);
         title.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(title, new LinearLayout.LayoutParams(0, dp(54), 1f));
 
         if (drill) {
             TextView chev = new TextView(this);
-            chev.setText("›");
-            chev.setTextColor(Color.argb(150, 255, 255, 255));
-            chev.setTextSize(26);
+            chev.setText(">");
+            Theme8.text(chev, 11, Theme8.GREEN);
             chev.setGravity(Gravity.CENTER);
             row.addView(chev, new LinearLayout.LayoutParams(dp(24), dp(54)));
         }
@@ -1447,17 +1467,13 @@ public final class PlayerActivity extends AllegroActivity {
         GradientDrawable shape = new GradientDrawable();
         shape.setShape(GradientDrawable.RECTANGLE);
         shape.setCornerRadius(0);
-        shape.setColor(pressed ? Color.argb(42, 255, 255, 255) : Color.argb(0, 0, 0, 0));
+        shape.setColor(pressed ? 0x558FE04B : 0);
         return shape;
     }
 
-    /** Opaque rounded sheet behind the whole settings list. */
-    private GradientDrawable panelBackground() {
-        GradientDrawable p = new GradientDrawable();
-        p.setShape(GradientDrawable.RECTANGLE);
-        p.setColor(Color.argb(250, 0x20, 0x26, 0x2F));
-        p.setCornerRadius(dp(16));
-        return p;
+    /** Opaque sheet with a pixel border behind the whole settings list. */
+    private android.graphics.drawable.Drawable panelBackground() {
+        return Theme8.box(0xF7161D17, Theme8.GREEN, dp(3), 2);
     }
 
     /** Sheet height, capped at 400dp so it never swallows a landscape screen. */
@@ -1475,19 +1491,20 @@ public final class PlayerActivity extends AllegroActivity {
         row.setMinimumHeight(dp(54));
         TextView label = new TextView(this);
         label.setText("Pad size");
-        label.setTextColor(Color.WHITE);
-        label.setTextSize(16);
+        Theme8.text(label, 11, Theme8.CREAM);
         label.setPadding(0, 0, dp(8), 0);
         row.addView(label);
         TextView val = new TextView(this);
         val.setText(percent + "%");
-        val.setTextColor(Color.WHITE);
-        val.setTextSize(15);
+        Theme8.text(val, 9, Theme8.GOLD);
         val.setGravity(Gravity.CENTER);
         val.setMinWidth(dp(48));
         val.setPadding(dp(4), 0, dp(8), 0);
         row.addView(val);
         SeekBar sb = new SeekBar(this);
+        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(Theme8.GREEN));
+        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(Theme8.GREEN));
+        sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Theme8.DIM));
         sb.setMax(110);                                  // 40%..150%
         sb.setProgress(percent - 40);
         LinearLayout.LayoutParams slp =
@@ -1516,19 +1533,20 @@ public final class PlayerActivity extends AllegroActivity {
         row.setMinimumHeight(dp(54));
         TextView lbl = new TextView(this);
         lbl.setText(label);
-        lbl.setTextColor(Color.WHITE);
-        lbl.setTextSize(16);
+        Theme8.text(lbl, 11, Theme8.CREAM);
         lbl.setPadding(0, 0, dp(8), 0);
         row.addView(lbl);
         TextView val = new TextView(this);
         val.setText(nativeVolumeGet(which) + "");
-        val.setTextColor(Color.WHITE);
-        val.setTextSize(15);
+        Theme8.text(val, 9, Theme8.GOLD);
         val.setGravity(Gravity.CENTER);
         val.setMinWidth(dp(48));
         val.setPadding(dp(4), 0, dp(8), 0);
         row.addView(val);
         SeekBar sb = new SeekBar(this);
+        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(Theme8.GREEN));
+        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(Theme8.GREEN));
+        sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Theme8.DIM));
         sb.setMax(255);
         sb.setProgress(nativeVolumeGet(which));
         LinearLayout.LayoutParams slp =
@@ -1601,11 +1619,10 @@ public final class PlayerActivity extends AllegroActivity {
 
     /** Shows the info of the currently loaded quest in an AlertDialog. */
     private void showQuestInfo() {
-        new AlertDialog.Builder(this)
+        Theme8.show(new AlertDialog.Builder(this)
             .setTitle("Quest Info")
             .setMessage(nativeQuestInfo())
-            .setNegativeButton("Close", null)
-            .show();
+            .setNegativeButton("Close", null));
     }
 
     /** Which menu page the "‹ Back" row of page n should return to (its parent). */
@@ -1672,7 +1689,7 @@ public final class PlayerActivity extends AllegroActivity {
         final Runnable render = () -> {
             boolean on = nativeGetToggle(id) != 0;
             state.setText(on ? "ON" : "OFF");
-            state.setTextColor(on ? Color.rgb(0x3F, 0xC9, 0x6C) : Color.rgb(0x8A, 0x91, 0x9B));
+            state.setTextColor(on ? Theme8.GREEN : Theme8.DIM);
         };
         l.addView(buildToggledRow(label, () -> {
             nativeMenuAction(id);
@@ -1689,7 +1706,7 @@ public final class PlayerActivity extends AllegroActivity {
             boolean shown = getSharedPreferences("zquestclassic", MODE_PRIVATE)
                     .getBoolean("controls-visible", true);
             state.setText(shown ? "HIDE" : "SHOW");
-            state.setTextColor(shown ? Color.rgb(0x3F, 0xC9, 0x6C) : Color.rgb(0x8A, 0x91, 0x9B));
+            state.setTextColor(shown ? Theme8.GREEN : Theme8.DIM);
         };
         l.addView(buildToggledRow("Show/Hide Pad", () -> {
             toggleGamePad();
@@ -1709,12 +1726,11 @@ public final class PlayerActivity extends AllegroActivity {
         row.setMinimumHeight(dp(54));
         TextView title = new TextView(this);
         title.setText(label);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(16);
+        Theme8.text(title, 11, Theme8.CREAM);
         title.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(title, new LinearLayout.LayoutParams(0, dp(54), 1f));
-        state.setTextSize(14);
-        state.setTypeface(null, android.graphics.Typeface.BOLD);
+        state.setTypeface(Theme8.font(this));
+        state.setTextSize(10);
         state.setGravity(Gravity.CENTER);
         state.setPadding(0, 0, dp(8), 0);
         row.addView(state, new LinearLayout.LayoutParams(dp(64), dp(54)));
@@ -1729,7 +1745,7 @@ public final class PlayerActivity extends AllegroActivity {
         final TextView state = new TextView(this);
         final Runnable render = () -> {
             state.setText(fontSlotValue(slot, nativeGetFontPref(slot)));
-            state.setTextColor(Color.WHITE);
+            state.setTextColor(Theme8.GOLD);
         };
         l.addView(buildToggledRow(label, () -> {
             fontPickSlot = slot;
@@ -1919,7 +1935,7 @@ public final class PlayerActivity extends AllegroActivity {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
         l.setFocusable(false);
-        if (n != 0) l.addView(makeSettingsRow("‹ Back", () -> showEnginePage(backPage(n))));
+        if (n != 0) l.addView(makeSettingsRow("< Back", () -> showEnginePage(backPage(n))));
         switch (n) {
             case 0:
                 l.addView(makeSettingsHeader("ZQuest Classic"));
@@ -2115,7 +2131,7 @@ public final class PlayerActivity extends AllegroActivity {
             // renames call refreshConfigs, which clears the entry and re-shows)
             // would otherwise stack duplicate menu views on top of each other.
             if (old != null && old.getParent() == menuOverlay) menuOverlay.removeView(old);
-            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(dp(300), panelHeightPx(), Gravity.CENTER);
+            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Math.min(dp(330), getResources().getDisplayMetrics().widthPixels - dp(24)), panelHeightPx(), Gravity.CENTER);
             menuOverlay.addView(s, p);
         }
         return s;
@@ -2133,15 +2149,13 @@ public final class PlayerActivity extends AllegroActivity {
         row.setMinimumHeight(dp(54));
         TextView title = new TextView(this);
         title.setText(label);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(16);
+        Theme8.text(title, 11, Theme8.CREAM);
         title.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(title, new LinearLayout.LayoutParams(0, dp(54), 1f));
         TextView sub = new TextView(this);
         String kn = nativeGetGameKeyName(btn);
         sub.setText(kn == null ? "—" : kn);
-        sub.setTextColor(Color.argb(150, 255, 255, 255));
-        sub.setTextSize(14);
+        Theme8.text(sub, 9, Theme8.GOLD);
         sub.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(sub, new LinearLayout.LayoutParams(dp(120), dp(54)));
         row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
@@ -2185,14 +2199,12 @@ public final class PlayerActivity extends AllegroActivity {
         row.setMinimumHeight(dp(54));
         TextView title = new TextView(this);
         title.setText(label);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(16);
+        Theme8.text(title, 11, Theme8.CREAM);
         title.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(title, new LinearLayout.LayoutParams(0, dp(54), 1f));
         TextView sub = new TextView(this);
         sub.setText(ctrlActionName(ctrlBinding(profile, keyCode)));
-        sub.setTextColor(Color.argb(150, 255, 255, 255));
-        sub.setTextSize(14);
+        Theme8.text(sub, 9, Theme8.GOLD);
         sub.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(sub, new LinearLayout.LayoutParams(dp(140), dp(54)));
         row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
@@ -2234,14 +2246,12 @@ public final class PlayerActivity extends AllegroActivity {
         row.setMinimumHeight(dp(54));
         TextView title = new TextView(this);
         title.setText(label);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(16);
+        Theme8.text(title, 11, Theme8.CREAM);
         title.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(title, new LinearLayout.LayoutParams(0, dp(54), 1f));
         TextView sub = new TextView(this);
         sub.setText(ctrlActionName(padBinding(profile, slot)));
-        sub.setTextColor(Color.argb(150, 255, 255, 255));
-        sub.setTextSize(14);
+        Theme8.text(sub, 9, Theme8.GOLD);
         sub.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(sub, new LinearLayout.LayoutParams(dp(140), dp(54)));
         row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
@@ -2447,13 +2457,12 @@ public final class PlayerActivity extends AllegroActivity {
 
     /** Centered confirm/cancel box; runs the engine action only if confirmed. */
     private void confirmAction(String title, String msg, int id) {
-        new AlertDialog.Builder(this)
+        Theme8.show(new AlertDialog.Builder(this)
             .setTitle(title)
             .setMessage(msg)
             .setCancelable(false)
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Yes", (d, w) -> engineAction(id))
-            .show();
+            .setPositiveButton("Yes", (d, w) -> engineAction(id)));
     }
 
     private void confirmRow(LinearLayout l, String label, String title, String msg, int id) {
